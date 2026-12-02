@@ -187,8 +187,8 @@ async function main() {
     const liteRu = await request('/ru/yandex-station-lite-2');
     for (const [locale, slug] of routes) assert.ok(sitemap.text.includes(`<loc>https://heysmart.lv/${locale}/${slug}</loc>`));
     assert.match(sitemap.text, /<loc>https:\/\/heysmart\.lv\/ru\/yandex-station-lite-2<\/loc>\s*<lastmod>2026-10-27<\/lastmod>/);
-    assert.match(sitemap.text, /<loc>https:\/\/heysmart\.lv\/ru\/yandex-station-mini-3<\/loc>\s*<lastmod>2026-11-18<\/lastmod>/);
-    assert.match(sitemap.text, /<loc>https:\/\/heysmart\.lv\/ru\/yandex-station-mini-3-pro<\/loc>\s*<lastmod>2026-11-18<\/lastmod>/);
+    assert.match(sitemap.text, /<loc>https:\/\/heysmart\.lv\/ru\/yandex-station-mini-3<\/loc>\s*<lastmod>2026-12-02<\/lastmod>/);
+    assert.match(sitemap.text, /<loc>https:\/\/heysmart\.lv\/ru\/yandex-station-mini-3-pro<\/loc>\s*<lastmod>2026-12-02<\/lastmod>/);
     for (const locale of ['ru', 'en']) {
       assert.ok(sitemap.text.includes('<loc>https://heysmart.lv/' + locale + '/yandex-station-street</loc>\n    <lastmod>2026-11-11</lastmod>'), 'Street sitemap lastmod tracks the new SSR content');
     }
