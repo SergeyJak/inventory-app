@@ -115,6 +115,16 @@ for (const [modelId, type] of [['mini3', 'Мини 3'], ['miniPro', 'Мини 3 
   }
 }
 
+// Both Mini models support Matter over Wi-Fi; only Pro has built-in Zigbee.
+for (const locale of ['ru', 'en']) {
+  for (const modelId of ['mini3', 'miniPro']) {
+    const page = pages.pageOptions(pages.findById(modelId), locale, []);
+    assert.match(page.copy.description, locale === 'ru' ? /Matter по Wi-Fi/ : /Matter over Wi-Fi/);
+    if (modelId === 'mini3') assert.doesNotMatch(page.copy.description, /Zigbee/i);
+    else assert.match(page.copy.description, /Zigbee/);
+  }
+}
+
 console.log('Product SEO structured data checks passed');
 
 // Comparison snippet leads with measurable differences while preserving Riga intent in the description.
