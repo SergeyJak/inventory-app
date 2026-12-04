@@ -33,16 +33,43 @@ async function wait(child) {
 }
 async function main() {
   for (const file of ['transactions.json', 'andrey-returns.json', 'sub-accounts.json', 'host-subscriptions.json', 'assistant-questions.json', 'assistant-improvement-reports.json', 'visitor-analytics-events.json']) write(file, []);
-  write('products.json', [
+  const products = [
     { id: 'lite', productType: 'Лайт 2', color: 'Голубой', sellPrice: 100, lots: [{ qty: 1 }] },
     { id: 'mini', productType: 'Мини 3', color: 'Серый', sellPrice: 140, lots: [{ qty: 1 }] },
     { id: 'pro', productType: 'Мини 3 Про', color: 'Зелёный', sellPrice: 170, lots: [{ qty: 1 }] },
     { id: 'pro-gray', productType: 'Мини 3 Про', color: 'Серый', sellPrice: 180, lots: [{ qty: 2 }] },
     { id: 'street', productType: 'Street', color: 'Зелёный', sellPrice: 200, lots: [{ qty: 0 }] },
+  ];
+  write('products.json', [
+    ...products,
+    { id: 'sold-lite', productType: 'Лайт 2', color: 'Розовый', sellPrice: 49, lots: [{ qty: 0 }] },
+    { id: 'unpriced-lite', productType: 'Лайт 2', color: 'Розовый', sellPrice: 0, lots: [{ qty: 1 }] },
+    { id: 'unknown-color', productType: 'Миди', color: 'Оранжевый', sellPrice: 22, lots: [{ qty: 1 }] },
+    { id: 'subscription', productType: 'Яндекс Плюс', color: '', sellPrice: 35, lots: [{ qty: 1 }] },
   ]);
   const child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), DATA_DIR: temp, MONGODB_URI: '', JWT_SECRET: 'test', ADMIN_HASH: bcrypt.hashSync('a', 4), ANDREY_HASH: bcrypt.hashSync('b', 4) }, stdio: ['ignore', 'ignore', 'pipe'] });
   try {
     await wait(child);
+    for (const [url, copy] of [
+      ['/', /Колонки с Алисой от/],
+      ['/ru', /Самовывоз в Риге/],
+      ['/en', /Delivery across Latvia/],
+    ]) {
+      const { res, text } = await request(url);
+      assert.strictEqual(res.status, 200);
+      const strip = text.match(/<div class="purchase-strip" id="catalog-purchase-strip">([\s\S]*?)<\/div>/)?.[1];
+      assert.ok(strip, 'homepage renders the purchase information without JavaScript');
+      assert.match(strip, copy);
+      assert.match(strip, /id="catalog-purchase-price">100 €<\/span>/,
+        'only stocked, priced speaker variants displayed in the catalog count');
+    }
+
+    write('products.json', []);
+    const empty = await request('/');
+    write('products.json', products);
+    assert.match(empty.text, /id="catalog-purchase-strip" hidden/);
+    assert.match(empty.text, /id="catalog-purchase-price"><\/span>/);
+
     for (const [locale, slug] of routes) {
       const { res, text } = await request(`/${locale}/${slug}`);
       assert.strictEqual(res.status, 200, `${locale}/${slug} is available`);
@@ -67,6 +94,8 @@ async function main() {
       }
       assert.ok(text.includes(`<h1 class="catalog-search-heading sr-only">${copy.name}</h1>`));
       assert.ok(text.includes(`<h2 id="model-title">${copy.name}</h2>`));
+      assert.match(text, /id="catalog-purchase-strip" hidden/, 'offer strip is exclusive to the catalog home');
+      assert.match(text, /id="catalog-purchase-price"><\/span>/);
 
       if (['light2', 'mini3', 'miniPro'].includes(model.id)) {
         const showroomEnd = text.indexOf('</section>', text.indexOf('<nav class="color-gallery"'));
