@@ -287,7 +287,7 @@ window.catalogTranslations = {
     },
   },
   lv: {
-    purchaseStrip: { from: 'Viedie skaļruņi ar Alisu no', pickup: 'Saņemšana Rīgā', delivery: 'Piegāde visā Latvijā' },
+    purchaseStrip: { from: 'Viedie skaļruņi ar Alisi no', pickup: 'Saņemšana Rīgā', delivery: 'Piegāde visā Latvijā' },
     meta: {
       title: 'Viedie skaļruņi ar Alisi Rīgā un Latvijā | HeySmart',
       description: 'Viedie skaļruņi ar Alisi pieejami Rīgā. Pašizņemšana pēc iepriekšējas vienošanās, palīdzība izvēlē un iestatīšanā. Kurjera piegāde Latvijā.',

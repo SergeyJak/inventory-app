@@ -23,6 +23,33 @@ test.describe('HeySmart storefront safety net', () => {
     await expect(page.locator('#language-switcher a[hreflang="en"]')).toBeVisible();
   });
 
+  test('starting price stays readable on short phones and reformats when language changes', async ({ page }) => {
+    await page.route('**/api/public/products', route => route.fulfill({ json: { products: [
+      { id: 'lite', productType: 'Light 2', color: 'blue', sellPrice: 99.9, inStock: true },
+      { id: 'mini', productType: 'Mini 3', color: 'gray', sellPrice: 140.5, inStock: true },
+    ] } }));
+    const strip = page.locator('#catalog-purchase-strip');
+    const fab = page.locator('#assistant-fab');
+    for (const [width, height] of [[320, 640], [375, 667]]) {
+      await page.setViewportSize({ width, height });
+      for (const url of ['/ru', '/en']) {
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await expect(strip).toBeVisible();
+        await expect(fab).toHaveCSS('position', 'static');
+        const a = await strip.boundingBox();
+        const b = await fab.boundingBox();
+        expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+      }
+    }
+    const price = page.locator('#catalog-purchase-price');
+    await expect(price).toHaveText('99.9 €');
+    await page.locator('#language-switcher button[data-lang="lv"]').click();
+    await expect(price).toHaveText('99,9 €');
+    await expect(strip).toContainText('ar Alisi');
+    await fab.click();
+    await expect(page.locator('#assistant-panel')).toHaveClass(/open/);
+  });
+
   test('catalog still renders known speaker models', async ({ page }) => {
     const modelButtons = page.locator('#model-switcher .model-btn');
     await expect(modelButtons).toHaveCount(3);

@@ -954,16 +954,22 @@ function catalogLocaleHref(locale) {
 let quickProducts = window.catalogInitialData?.productsVerified === false ? null
   : Array.isArray(window.catalogInitialData?.products) ? window.catalogInitialData.products : null;
 
+let purchaseStripPrice = Infinity;
+
 function syncPurchaseStrip(products) {
-  const strip = document.getElementById('catalog-purchase-strip');
-  if (!strip || window.catalogInitialData?.route) return;
-  const price = Math.min(...(products || [])
+  purchaseStripPrice = Math.min(...(products || [])
     .filter(product => product.inStock && PHOTO_MODELS.some(model =>
       matchesModel(product, model) && model.photos.some(photo => matchesPhoto(product, photo))))
     .map(product => Number(product.sellPrice))
     .filter(value => Number.isFinite(value) && value > 0));
-  const verified = Number.isFinite(price);
-  document.getElementById('catalog-purchase-price').textContent = verified ? money(price) : '';
+  renderPurchaseStrip();
+}
+
+function renderPurchaseStrip() {
+  const strip = document.getElementById('catalog-purchase-strip');
+  if (!strip || window.catalogInitialData?.route) return;
+  const verified = Number.isFinite(purchaseStripPrice);
+  document.getElementById('catalog-purchase-price').textContent = verified ? money(purchaseStripPrice) : '';
   strip.hidden = !verified;
 }
 
@@ -1403,6 +1409,7 @@ languageSwitcher.addEventListener('click', event => {
   currentLang = btn.dataset.lang;
   localStorage.setItem('catalogLanguage', currentLang);
   applyStaticTranslations();
+  renderPurchaseStrip();
   renderLanguageSwitcher();
   if (models.length) render();
   if (contactPanel.classList.contains('open')) renderContactPanel('question');
