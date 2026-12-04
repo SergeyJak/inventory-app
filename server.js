@@ -654,6 +654,7 @@ const CATALOG_SSR_TEXT = {
       description: 'Compare Yandex Station Lite 2, Mini 3 and Mini 3 Pro in Riga, Latvia. Check prices and colours, arrange pickup or delivery, and get setup help.',
     },
     nav: { brand: 'HeySmart', consultation: 'Consultation', lang: 'Language' },
+    purchaseStrip: { from: 'Smart speakers with Alice from', pickup: 'Pickup in Riga', delivery: 'Delivery across Latvia' },
     common: { selectedModel: 'Selected model', aboutModel: 'About the model', moreAboutModel: 'More about this model', contact: 'Contact' },
     contact: { kicker: 'Contact', title: 'How would you like to contact us?' },
     assistant: { fab: 'Alice will help you choose', kicker: 'Assistant', title: 'I can help you choose a Station.', intro: 'Choose a scenario and I’ll suggest a suitable model from the current selection.' },
@@ -1331,6 +1332,13 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
   const colorKey = initial?.color?.key;
   const initialColor = colorKey ? (text(`colors.${colorKey}`) || initial?.color?.label || colorNames[locale]?.[colorKey] || colorKey) : '';
   const heading = locale === 'en' ? 'Buy Yandex smart speakers with Alice in Riga and Latvia' : 'Купить колонку Алиса в Риге и Латвии';
+  const purchasePrice = page.model || !products ? Infinity : Math.min(...products
+    .filter(product => product.inStock && CATALOG_INITIAL_PRODUCTS.some(model =>
+      productsForCatalogModel([product], model).length &&
+      model.colors.some(color => productForCatalogColor([product], color))))
+    .map(product => Number(product.sellPrice))
+    .filter(price => Number.isFinite(price) && price > 0));
+  const hasPurchasePrice = Number.isFinite(purchasePrice);
   const helpLink = locale === 'ru'
     ? `<a class="help-link" id="help-link" href="/ru/help">${escapeHtml(text('nav.help'))}</a>`
     : '';
@@ -1362,6 +1370,8 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
         : name);
     })
     .replace('__CATALOG_PRODUCT_SEO_CONTENT__', productSeoContent(page))
+    .replace('id="catalog-purchase-strip" hidden', `id="catalog-purchase-strip"${hasPurchasePrice ? '' : ' hidden'}`)
+    .replace('__CATALOG_PURCHASE_PRICE__', hasPurchasePrice ? `${purchasePrice.toLocaleString(locale === 'en' ? 'en-US' : 'ru')} €` : '')
     .replace('__CATALOG_INITIAL_COLOR_THUMBS__', renderStockedCatalogColors(initial, products, locale))
     .replace('__CATALOG_INITIAL_STOCK__', escapeHtml(page.stockText || ''))
     .replace('__CATALOG_STOCK_HIDDEN__', page.stockText ? '' : 'hidden')

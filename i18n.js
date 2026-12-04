@@ -1,5 +1,6 @@
 window.catalogTranslations = {
   ru: {
+    purchaseStrip: { from: 'Колонки с Алисой от', pickup: 'Самовывоз в Риге', delivery: 'Доставка по Латвии' },
     meta: {
       title: 'Купить колонку Алиса в Риге и Латвии | HeySmart',
       description: 'Выберите Яндекс Станцию с Алисой в Риге: Лайт 2, Мини 3 или Мини 3 Про. Проверьте цены и цвета, договоритесь о передаче или доставке по Латвии.',
@@ -286,6 +287,7 @@ window.catalogTranslations = {
     },
   },
   lv: {
+    purchaseStrip: { from: 'Viedie skaļruņi ar Alisu no', pickup: 'Saņemšana Rīgā', delivery: 'Piegāde visā Latvijā' },
     meta: {
       title: 'Viedie skaļruņi ar Alisi Rīgā un Latvijā | HeySmart',
       description: 'Viedie skaļruņi ar Alisi pieejami Rīgā. Pašizņemšana pēc iepriekšējas vienošanās, palīdzība izvēlē un iestatīšanā. Kurjera piegāde Latvijā.',
@@ -523,6 +525,7 @@ window.catalogTranslations = {
     },
   },
   en: {
+    purchaseStrip: { from: 'Smart speakers with Alice from', pickup: 'Pickup in Riga', delivery: 'Delivery across Latvia' },
     meta: {
       title: 'Buy Yandex smart speakers with Alice in Riga, Latvia | HeySmart',
       description: 'Compare Yandex Station Lite 2, Mini 3 and Mini 3 Pro in Riga, Latvia. Check prices and colours, arrange pickup or delivery, and get setup help.',

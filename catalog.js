@@ -954,6 +954,19 @@ function catalogLocaleHref(locale) {
 let quickProducts = window.catalogInitialData?.productsVerified === false ? null
   : Array.isArray(window.catalogInitialData?.products) ? window.catalogInitialData.products : null;
 
+function syncPurchaseStrip(products) {
+  const strip = document.getElementById('catalog-purchase-strip');
+  if (!strip || window.catalogInitialData?.route) return;
+  const price = Math.min(...(products || [])
+    .filter(product => product.inStock && PHOTO_MODELS.some(model =>
+      matchesModel(product, model) && model.photos.some(photo => matchesPhoto(product, photo))))
+    .map(product => Number(product.sellPrice))
+    .filter(value => Number.isFinite(value) && value > 0));
+  const verified = Number.isFinite(price);
+  document.getElementById('catalog-purchase-price').textContent = verified ? money(price) : '';
+  strip.hidden = !verified;
+}
+
 function syncQuickChooseCards() {
   quickChoose?.querySelectorAll('[data-quick-model]').forEach(card => {
     const isActive = models[activeModel]?.id === card.dataset.quickModel;
@@ -1204,6 +1217,7 @@ async function refreshCatalog() {
     window.heysmartLiveProducts = products;
     window.heysmartLiveProductsVerified = true;
     quickProducts = products;
+    syncPurchaseStrip(products);
     syncQuickChooseCards();
     showCatalog(buildModels(products));
     window.dispatchEvent(new CustomEvent('heysmart:catalog-products', { detail: { products } }));
@@ -1211,12 +1225,14 @@ async function refreshCatalog() {
     console.error('Catalog load error:', err);
     window.heysmartLiveProducts = null;
     window.heysmartLiveProductsVerified = false;
+    syncPurchaseStrip(null);
     if (!models.length) showCatalog(buildModels(FALLBACK_PRODUCTS));
     window.dispatchEvent(new Event('heysmart:catalog-products-error'));
   }
 }
 
 function loadCatalog() {
+  syncPurchaseStrip(quickProducts);
   syncQuickChooseCards();
   const bootModels = buildModels(initialProducts());
   if (bootModels.length) {
