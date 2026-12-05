@@ -93,6 +93,7 @@ async function main() {
     });
     assert.strictEqual(first.res.status, 200);
     assert.ok(first.body.id, 'create returns generated id');
+    assert.match(first.body.feedbackToken, /^[a-f0-9]{64}$/);
 
     const second = await request('/api/public/assistant-question', {
       method: 'POST',
@@ -108,10 +109,18 @@ async function main() {
     });
     assert.strictEqual(invalidFeedback.res.status, 400);
 
+    for (const feedbackToken of [undefined, '0'.repeat(64), second.body.feedbackToken]) {
+      const forbidden = await request(`/api/public/assistant-question/${first.body.id}/feedback`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feedback: 'helpful', feedbackToken }),
+      });
+      assert.strictEqual(forbidden.res.status, 403);
+    }
     const feedback = await request(`/api/public/assistant-question/${first.body.id}/feedback`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ feedback: 'not_helpful' }),
+      body: JSON.stringify({ feedback: 'not_helpful', feedbackToken: first.body.feedbackToken }),
     });
     assert.strictEqual(feedback.res.status, 200);
 

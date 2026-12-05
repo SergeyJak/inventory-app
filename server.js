@@ -5,6 +5,8 @@ const path      = require('path');
 const jwt       = require('jsonwebtoken');
 const bcrypt    = require('bcryptjs');
 const crypto    = require('crypto');
+const { isDeepStrictEqual } = require('node:util');
+const { createRateLimitClientKey } = require('./rate-limit-client');
 const { MongoClient, ObjectId } = require('mongodb');
 const { createMailService } = require('./mail-service');
 const knowledgeBase = require('./knowledge-base');
@@ -16,6 +18,7 @@ const PORT     = process.env.PORT || 3001;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const USE_MONGO = !!process.env.MONGODB_URI;
 const INVENTORY_HOST = 'inv-app.up.railway.app';
+const rateLimitClientKey = createRateLimitClientKey({ railwayIngress: Boolean(process.env.RAILWAY_PROJECT_ID) });
 const CATALOG_HOSTS = ['mysmart.up.railway.app', 'heysmart.up.railway.app', 'heysmart.lv', 'www.heysmart.lv'];
 const BACKUP_VERSION = 1;
 const BACKUP_SECTIONS = ['products', 'sales', 'settings', 'faq', 'categories', 'translations', 'users'];
@@ -154,24 +157,97 @@ function datasetFingerprint(rows) {
   return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
 
-function validateCriticalDataset(key, rows) {
-  if (!CRITICAL_DATA_KEYS.has(key)) return;
+function validNonnegativeAmount(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+    Number.isFinite(Number(value)) && Number(value) >= 0;
+}
+
+function validateCriticalDataset(key, rows, { journalV1 = false, existing = [] } = {}) {
+  if (!CRITICAL_DATA_KEYS.has(key)) return rows;
   if (!Array.isArray(rows)) throw new Error(`Invalid dataset for ${key}: expected array`);
+  const previous = new Map(existing.map(row => [String(row?.id || '').trim(), row]));
   const ids = new Set();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') throw new Error(`Invalid row in ${key}`);
+  return rows.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`Invalid row in ${key}`);
     const id = String(row.id || '').trim();
     if (!id) throw new Error(`Missing id in ${key}`);
     if (ids.has(id)) throw new Error(`Duplicate id in ${key}: ${id}`);
     ids.add(id);
-    if (key === 'products') {
-      for (const lot of Array.isArray(row.lots) ? row.lots : []) {
-        if (!Number.isFinite(Number(lot.qty)) || Number(lot.qty) < 0) {
-          throw new Error(`Invalid stock qty for product ${id}`);
+
+    if (journalV1) {
+      // Rollback restores a prior snapshot verbatim under the original v1 rules.
+      if (key === 'products') {
+        for (const lot of Array.isArray(row.lots) ? row.lots : []) {
+          if (!lot || !Number.isFinite(Number(lot.qty)) || Number(lot.qty) < 0) {
+            throw new Error(`Invalid stock qty for product ${id}`);
+          }
         }
       }
+      return row;
+    }
+    try {
+      return normalizeCriticalRow(key, row);
+    } catch (error) {
+      // A pre-existing incompatible row may remain unchanged, not be introduced
+      // or changed. Otherwise one historical record could block the entire store.
+      const prior = previous.get(id);
+      if (prior && isDeepStrictEqual(row, prior)) return prior;
+      throw new Error(`${error.message} (${key}: ${id})`);
+    }
+  });
+}
+
+function normalizeCriticalRow(key, row) {
+  function assignAmounts(copy, fields) {
+    for (const field of fields) {
+      if (copy[field] == null) continue;
+      if (!validNonnegativeAmount(copy[field])) throw new Error(`Invalid amount: ${field}`);
+      copy[field] = Number(copy[field]);
     }
   }
+
+  if (key === 'products') {
+    const product = { ...row };
+    assignAmounts(product, ['sellPrice', 'purchasePrice', 'buyPrice', 'refBuyPrice']);
+    if (Object.hasOwn(product, 'lots') && !Array.isArray(product.lots)) throw new Error('Invalid stock lots');
+    if (Array.isArray(product.lots)) {
+      product.lots = product.lots.map(lot => {
+        if (!lot || typeof lot !== 'object' || Array.isArray(lot) ||
+            !validNonnegativeAmount(lot.qty) || !Number.isSafeInteger(Number(lot.qty))) {
+          throw new Error('Invalid stock qty');
+        }
+        const normalized = { ...lot, qty: Number(lot.qty) };
+        assignAmounts(normalized, ['buyPrice']);
+        return normalized;
+      });
+    }
+    if (Object.hasOwn(product, 'stock')) {
+      if (!validNonnegativeAmount(product.stock) || !Number.isSafeInteger(Number(product.stock))) {
+        throw new Error('Invalid legacy stock qty');
+      }
+      product.stock = Number(product.stock);
+    }
+    return product;
+  }
+  if (key === 'transactions') {
+    const tx = { ...row };
+    assignAmounts(tx, ['price', 'total', 'costTotal']);
+    if (tx.profit != null) {
+      if (!(typeof tx.profit === 'number' || typeof tx.profit === 'string' && tx.profit.trim() !== '') ||
+          !Number.isFinite(Number(tx.profit))) {
+        throw new Error('Invalid transaction profit');
+      }
+      tx.profit = Number(tx.profit);
+    }
+    if (tx.qty != null) {
+      if (!validNonnegativeAmount(tx.qty) || !Number.isSafeInteger(Number(tx.qty))) {
+        throw new Error('Invalid transaction quantity');
+      }
+      tx.qty = Number(tx.qty);
+    }
+    return tx;
+  }
+  return row;
 }
 
 async function createDataSnapshot(key, rows, actor = '', session) {
@@ -476,7 +552,7 @@ function recoverPendingDataWrite() {
   // Validate the entire journal before restoring any file.
   for (const [key, rows] of Object.entries(journal.previous)) {
     if (!CRITICAL_DATA_KEYS.has(key)) throw new Error('Invalid journal collection');
-    validateCriticalDataset(key, rows);
+    validateCriticalDataset(key, rows, { journalV1: true });
   }
   for (const [key, rows] of Object.entries(journal.previous)) {
     atomicWriteFile(FILES[key], JSON.stringify(rows, null, 2));
@@ -534,16 +610,15 @@ function prepareCriticalReplacement(key, rows, existing, options) {
   if (key === 'subAccounts' || key === 'hostSubscriptions') {
     safeData = mergeProtectedFinanceFields(key, safeData, existing);
   }
-  validateCriticalDataset(key, safeData);
-  return safeData;
+  try { return validateCriticalDataset(key, safeData, { existing }); }
+  catch (error) { throw dataWriteError('INVALID_DATA', error.message); }
 }
 
 async function replaceCriticalDatasets(changes, options = {}) {
   const keys = Object.keys(changes).sort();
   for (const key of keys) {
     if (!CRITICAL_DATA_KEYS.has(key)) throw dataWriteError('INVALID_DATA', 'Invalid critical collection');
-    try { validateCriticalDataset(key, changes[key]); }
-    catch (error) { throw dataWriteError('INVALID_DATA', error.message); }
+    if (!Array.isArray(changes[key])) throw dataWriteError('INVALID_DATA', `Invalid dataset for ${key}: expected array`);
   }
   if (!keys.length) return {};
   const result = {};
@@ -963,8 +1038,9 @@ async function restoreBackup(buffer, sections, options = {}) {
     restored.push('translations');
   }
 
-  // Reject every malformed selected section before changing any data or assets.
-  for (const [key, rows] of Object.entries(changes)) validateCriticalDataset(key, rows);
+  // Inventory sections are validated against the current snapshot inside the
+  // atomic replacement. A ZIP can retain an identical already-stored legacy
+  // row, but importing an archive does not bypass validation for new data.
   if (Object.keys(changes).length && Object.keys(textUpdates).length) {
     throw dataWriteError('MIXED_BACKUP_RESTORE', 'Восстанавливайте данные склада и FAQ/переводы отдельными операциями.');
   }
@@ -980,7 +1056,11 @@ async function restoreBackup(buffer, sections, options = {}) {
 }
 
 function getProductStock(product) {
-  return (product.lots || []).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
+  if (Array.isArray(product.lots)) return product.lots.reduce((sum, lot) => sum + (Number(lot?.qty) || 0), 0);
+  if (Object.hasOwn(product, 'lots')) return 0;
+  const qty = Number(product.stock);
+  const buyPrice = Number(product.buyPrice ?? 0);
+  return Number.isSafeInteger(qty) && qty > 0 && Number.isFinite(buyPrice) && buyPrice >= 0 ? qty : 0;
 }
 
 function publicProduct(product) {
@@ -993,7 +1073,7 @@ function publicProduct(product) {
     color,
     label: [productType, color].filter(Boolean).join(' / '),
     sellPrice: Number(product.sellPrice) || 0,
-    inStock: stock > 0,
+    inStock: stock > 0 || productType === 'Yandex Plus',
     accent: productType.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'speaker',
   };
 }
@@ -1460,6 +1540,52 @@ const INVENTORY_PUBLIC_FILES = new Map([
   ['/favicon.ico', 'favicon.ico'],
 ]);
 const assistantQuestionRate = new Map();
+const inventoryLoginRate = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_MAX_BUCKETS = 10000;
+let nextLoginRateCleanup = 0;
+
+// Reserve capacity while a credential check is in flight. A successful login
+// releases its slot without consuming (or resetting) the failed-attempt budget.
+function inventoryLoginAllowed(req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  const now = Date.now();
+  if (now >= nextLoginRateCleanup) {
+    for (const [key, bucket] of inventoryLoginRate) {
+      if (!bucket.inFlight && bucket.resetAt <= now) inventoryLoginRate.delete(key);
+    }
+    nextLoginRateCleanup = now + 60 * 1000;
+  }
+  const key = rateLimitClientKey(req);
+  let bucket = inventoryLoginRate.get(key);
+  if (!bucket) {
+    if (inventoryLoginRate.size >= LOGIN_MAX_BUCKETS) {
+      res.set('Retry-After', '60');
+      return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+    }
+    bucket = { failures: 0, inFlight: 0, resetAt: now + LOGIN_WINDOW_MS };
+    inventoryLoginRate.set(key, bucket);
+  } else if (bucket.resetAt <= now) {
+    bucket.failures = 0;
+    bucket.resetAt = now + LOGIN_WINDOW_MS;
+  }
+  if (bucket.failures + bucket.inFlight >= LOGIN_MAX_ATTEMPTS) {
+    const retry = bucket.failures >= LOGIN_MAX_ATTEMPTS
+      ? Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) : 1;
+    res.set('Retry-After', String(retry));
+    return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+  }
+  bucket.inFlight++;
+  // Releasing on disconnect before bcrypt finishes would remove the concurrency
+  // cap. The route settles the reservation when the actual check has ended.
+  req.finishInventoryLogin = (rejected) => {
+    bucket.inFlight--;
+    if (rejected) bucket.failures++;
+    if (!bucket.failures && !bucket.inFlight) inventoryLoginRate.delete(key);
+  };
+  next();
+}
 
 function setSecurityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY');
@@ -1926,7 +2052,11 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   try {
-    req.user = jwt.verify(auth.slice(7), JWT_SECRET);
+    const payload = jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] });
+    if (!payload || !['admin', 'viewer'].includes(payload.role)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    req.user = payload;
     next();
   } catch {
     res.status(401).json({ error: 'Token invalid or expired' });
@@ -1961,26 +2091,29 @@ process.once('SIGTERM', () => { shutdown('SIGTERM').catch(() => process.exit(1))
 process.once('SIGINT', () => { shutdown('SIGINT').catch(() => process.exit(1)); });
 
 // ── LOGIN ────────────────────────────────────────────────────
-app.post('/api/login', requireInventoryHost, async (req, res, next) => {
-  const { username, password } = req.body || {};
-  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
-    return res.status(400).json({ error: 'Username and password required' });
-  }
-  const user = USERS.find(u => u.username === username);
-  if (!user || !user.hash) return res.status(401).json({ error: 'Invalid credentials' });
-  let ok;
+app.post('/api/login', requireInventoryHost, inventoryLoginAllowed, async (req, res, next) => {
+  let rejected = false;
   try {
-    ok = await bcrypt.compare(password, user.hash);
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+    const user = USERS.find(u => u.username === username);
+    if (!user || !user.hash || !await bcrypt.compare(password, user.hash)) {
+      rejected = true;
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    const token = jwt.sign(
+      { username: user.username, role: user.role },
+      JWT_SECRET,
+      { algorithm: 'HS256', expiresIn: '12h' }
+    );
+    res.json({ token, role: user.role, username: user.username });
   } catch (error) {
     return next(error);
+  } finally {
+    req.finishInventoryLogin(rejected);
   }
-  if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
-  const token = jwt.sign(
-    { username: user.username, role: user.role },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
-  res.json({ token, role: user.role, username: user.username });
 });
 
 app.use(mail.router);
@@ -2034,23 +2167,27 @@ function normalizeQuestionText(value) {
   return String(value || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim().slice(0, 180);
 }
 
+const ASSISTANT_RATE_WINDOW_MS = 60 * 1000;
+const ASSISTANT_RATE_MAX_BUCKETS = 10000;
+let nextAssistantRateCleanup = 0;
+
 function assistantRateAllowed(req, bucket = 'create', limit = 12) {
-  const key = `${bucket}:${assistantRateKey(req)}`;
+  const key = `${bucket}:${rateLimitClientKey(req)}`;
   const now = Date.now();
-  const windowMs = 60 * 1000;
-  const current = assistantQuestionRate.get(key) || [];
-  const recent = current.filter(time => now - time < windowMs);
-  if (recent.length >= limit) {
-    assistantQuestionRate.set(key, recent);
-    return false;
+  const cutoff = now - ASSISTANT_RATE_WINDOW_MS;
+  if (now >= nextAssistantRateCleanup) {
+    for (const [storedKey, times] of assistantQuestionRate) {
+      if (times.at(-1) <= cutoff) assistantQuestionRate.delete(storedKey);
+    }
+    nextAssistantRateCleanup = now + ASSISTANT_RATE_WINDOW_MS;
   }
+  const current = assistantQuestionRate.get(key);
+  if (!current && assistantQuestionRate.size >= ASSISTANT_RATE_MAX_BUCKETS) return false;
+  const recent = (current || []).filter(time => time > cutoff);
+  if (recent.length >= limit) return false;
   recent.push(now);
   assistantQuestionRate.set(key, recent);
   return true;
-}
-
-function assistantRateKey(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
 }
 
 function readAssistantQuestionsFile() {
@@ -2773,6 +2910,17 @@ async function createAssistantQuestion(entry) {
   existing.push(record);
   writeAssistantQuestionsFile(existing);
   return id;
+}
+
+// A record-scoped capability proves possession of the creation response without
+// exposing database identifiers as authorization or storing new secrets in MongoDB.
+function assistantFeedbackToken(id) {
+  return crypto.createHmac('sha256', JWT_SECRET).update('assistant-feedback:v1:' + id).digest('hex');
+}
+
+function validAssistantFeedbackToken(id, token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
+  return crypto.timingSafeEqual(Buffer.from(token, 'hex'), Buffer.from(assistantFeedbackToken(id), 'hex'));
 }
 
 async function updateAssistantFeedback(id, feedback) {
@@ -3657,7 +3805,7 @@ app.post('/api/public/assistant-question', async (req, res) => {
       createdAt,
     };
     const id = await createAssistantQuestion(entry);
-    res.json({ ok: true, id });
+    res.json({ ok: true, id, feedbackToken: assistantFeedbackToken(id) });
   } catch (e) {
     console.error('Assistant question route error:', e.message);
     res.json({ ok: true });
@@ -3669,6 +3817,9 @@ app.patch('/api/public/assistant-question/:id/feedback', async (req, res) => {
     if (!assistantRateAllowed(req, 'feedback', 30)) return res.status(429).json({ ok: false });
     const feedback = req.body?.feedback;
     if (!['helpful', 'not_helpful'].includes(feedback)) return res.status(400).json({ error: 'Invalid feedback' });
+    if (!validAssistantFeedbackToken(req.params.id, req.body?.feedbackToken)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const ok = await updateAssistantFeedback(req.params.id, feedback);
     if (!ok) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true });
@@ -3849,7 +4000,7 @@ function sanitizeFinanceEntry(raw, kind) {
   const amount = Number(entry.amount);
   const createdAt = sanitizeAssistantText(entry.createdAt, 40) || new Date().toISOString();
   const note = sanitizeAssistantText(entry.note, 500);
-  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) return null;
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !validNonnegativeAmount(entry.amount) || !(amount > 0)) return null;
   if (kind === 'income') {
     return {
       id, type, date, amount,
@@ -3882,7 +4033,7 @@ function sanitizeInvoiceDraft(raw) {
   const type = sanitizeAssistantText(value.type, 60);
   const date = sanitizeAssistantText(value.date, 10);
   const amount = Number(value.amount);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validNonnegativeAmount(value.amount) || !(amount > 0)) return null;
   return {
     type,
     date,

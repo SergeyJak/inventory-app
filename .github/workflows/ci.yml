@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20.19.0'
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
@@ -56,6 +56,9 @@ jobs:
 
       - name: Core tests
         run: npm test
+
+      - name: Assistant feedback authorization regression
+        run: npm run test:assistant-analytics
 
       - name: Backup tests
         run: npm run test:backup

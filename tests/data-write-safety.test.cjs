@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { startServer } = require('./helpers/safety-server.cjs');
 const { backupFixture } = require('./helpers/backup-fixture.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
@@ -107,9 +108,9 @@ test('a disk error on the second JSON file rolls back both files and retains a r
     if (to === FILES.transactions && !failed) { failed = true; throw Object.assign(new Error('simulated disk error'), { code: 'EIO' }); }
     return fs.renameSync(from,to);
   } };
-  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
+  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, isDeepStrictEqual, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','normalizeCriticalRow','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'EIO');
     assert.deepEqual(JSON.parse(fs.readFileSync(FILES.products)), product);
@@ -131,9 +132,9 @@ test('failed write and failed rollback make JSON reads fail closed until recover
     if (broken) throw Object.assign(new Error('simulated full disk'), { code: 'ENOSPC' });
     return fs.renameSync(from,to);
   } };
-  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
+  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, isDeepStrictEqual, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','normalizeCriticalRow','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'ENOSPC');
     await assert.rejects(sandbox.dbGetAll(), /simulated full disk/, 'inconsistent stock/history must never be returned');
@@ -164,4 +165,49 @@ test('website-file restore snapshots originals and recovers an interrupted multi
     assert.equal(fs.readFileSync(path.join(dir, 'i18n.js'), 'utf8'), '// original translations');
     assert.equal(fs.existsSync(path.join(dataDir, '.asset-write-journal.json')), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('queued price edit cannot replace the stock snapshot after an overlapping product insert', async () => {
+  const s = await startServer({}, dir => {
+    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify(product));
+  });
+  const sandbox = { _persistChains: {}, _cacheMeta: {}, Promise, console, showToast() {}, setTimeout() {},
+    authHeaders: () => ({}), fetch: (url, options) => s.request(url, { method: options.method, body: JSON.parse(options.body) }),
+  };
+  try {
+    sandbox._cacheMeta = (await (await s.request('/api/data')).json())._meta.fingerprints;
+    vm.runInNewContext(fn('_persist', client), sandbox);
+    const newProduct = { id: 'p2', productType: 'Lite 2', sellPrice: 90 };
+    const insertion = sandbox._persist('products', [...product, newProduct], { preserveForm: true });
+    const queued = sandbox._persist('products', [{ ...product[0], sellPrice: 101 }], { preserveForm: true });
+    assert.equal(await insertion, true);
+    assert.equal(await queued, false);
+    const current = (await (await s.request('/api/data')).json()).products;
+    assert.deepEqual(current, [...product, newProduct]);
+    assert.equal(await sandbox._persist('products', [{ ...product[0], sellPrice: 101 }, newProduct], { preserveForm: true }), true);
+    assert.deepEqual((await (await s.request('/api/data')).json()).products, [{ ...product[0], sellPrice: 101 }, newProduct]);
+  } finally { await s.close(); }
+});
+
+test('exported ZIP with unchanged historical stock can restore while new incompatible rows are refused', async () => {
+  const legacy = { id: 'historic', productType: 'Lite 2', stock: 1.5, sellPrice: 90 };
+  const s = await startServer({}, dir => {
+    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify([...product, legacy]));
+  });
+  const bodyFor = backupBase64 => ({ backupBase64, sections: ['products'], confirm: true });
+  const restore = body => s.request('/api/backups/import', { method: 'POST', body });
+  try {
+    const exported = await s.request('/api/backups/export', { method: 'POST', body: { sections: ['products'] } });
+    assert.equal(exported.status, 200);
+    const archive = Buffer.from(await exported.arrayBuffer()).toString('base64');
+    assert.equal((await s.request('/api/save', { method: 'POST', body: {
+      key: 'products', data: [{ ...product[0], sellPrice: 110 }, legacy],
+    } })).status, 200);
+    assert.equal((await restore(bodyFor(archive))).status, 200);
+    const differentArchive = backupFixture(['products'], { 'products.json': [
+      ...product, { ...legacy, id: 'new-incompatible' },
+    ] }).toString('base64');
+    assert.equal((await restore(bodyFor(differentArchive))).status, 400);
+    assert.deepEqual((await (await s.request('/api/data')).json()).products, [...product, legacy]);
+  } finally { await s.close(); }
 });

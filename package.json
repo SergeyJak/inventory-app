@@ -4,7 +4,7 @@
   "description": "Local inventory tracker",
   "main": "server.js",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "prestart": "node scripts/bootstrap-geolite2.js && node scripts/ensure-yandex-plus-category.js && node scripts/restore-yandex-plus-hq-image.js && node scripts/enable-yandex-plus-storefront.js && node scripts/enable-finance-routes.js && node scripts/bust-assistant-loader-cache.js",
@@ -25,7 +25,7 @@
     "test:e2e:mobile": "playwright test --project=mobile-chromium",
     "test:e2e:desktop": "playwright test --project=desktop-chromium",
     "test:seo": "node tests/product-seo.test.cjs",
-    "test:safety": "node --test tests/auth-session-safety.test.cjs tests/data-write-safety.test.cjs",
+    "test:safety": "node --test tests/auth-session-safety.test.cjs tests/data-write-safety.test.cjs tests/security-hardening.test.cjs",
     "test:mongo-safety": "node --test tests/mongo-write-safety.test.cjs",
     "cleanup:previews:plan": "node scripts/cleanup-preview-collections.js"
   },

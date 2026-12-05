@@ -663,7 +663,7 @@ function logAssistantQuestion(question, answer, result = {}) {
     }),
   })
     .then(res => (res.ok ? res.json() : null))
-    .then(data => data?.id || null)
+    .then(data => data?.id && data?.feedbackToken ? data : null)
     .catch(() => null);
 }
 
@@ -698,10 +698,11 @@ function appendAssistantResponse(response) {
   return message;
 }
 
-function attachAssistantFeedback(message, recordId) {
-  if (!message || !recordId) return;
+function attachAssistantFeedback(message, record) {
+  if (!message || !record?.id || !record?.feedbackToken) return;
+  const { id: recordId, feedbackToken } = record;
   message.insertAdjacentHTML('beforeend', `
-    <div class="assistant-feedback" data-question-id="${escapeHtml(recordId)}">
+    <div class="assistant-feedback" data-question-id="${escapeHtml(recordId)}" data-feedback-token="${escapeHtml(feedbackToken)}">
       <span>${escapeHtml(dict('faq.feedbackPrompt') || 'Was this useful?')}</span>
       <button type="button" data-feedback="helpful">${escapeHtml(dict('faq.feedbackHelpful') || 'Useful')}</button>
       <button type="button" data-feedback="not_helpful">${escapeHtml(dict('faq.feedbackNotHelpful') || 'Not useful')}</button>
@@ -1359,13 +1360,20 @@ faqMessages.addEventListener('click', event => {
     const box = feedbackBtn.closest('[data-question-id]');
     const id = box?.dataset.questionId;
     const feedback = feedbackBtn.dataset.feedback;
-    if (!id || !feedback) return;
+    const feedbackToken = box?.dataset.feedbackToken;
+    if (!id || !feedback || !feedbackToken) return;
     box.querySelectorAll('button').forEach(btn => { btn.disabled = true; });
     fetch(`/api/public/assistant-question/${encodeURIComponent(id)}/feedback`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ feedback }),
+      body: JSON.stringify({ feedback, feedbackToken }),
     }).then(res => {
+      if (res.status === 403 || res.status === 404) {
+        box.setAttribute('role', 'status');
+        box.querySelector('span').textContent = dict('faq.feedbackReload') ||
+          'Refresh the page and ask again to leave feedback.';
+        return;
+      }
       if (!res.ok) throw new Error('feedback failed');
       box.classList.add('is-sent');
       box.querySelector('span').textContent = dict('faq.feedbackThanks') || 'Thanks';
