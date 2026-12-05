@@ -4,7 +4,7 @@
   "description": "Local inventory tracker",
   "main": "server.js",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "prestart": "node scripts/bootstrap-geolite2.js && node scripts/ensure-yandex-plus-category.js && node scripts/restore-yandex-plus-hq-image.js && node scripts/enable-yandex-plus-storefront.js && node scripts/enable-finance-routes.js && node scripts/bust-assistant-loader-cache.js",
