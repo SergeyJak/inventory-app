@@ -57,6 +57,9 @@ jobs:
       - name: Core tests
         run: npm test
 
+      - name: Assistant feedback authorization regression
+        run: npm run test:assistant-analytics
+
       - name: Backup tests
         run: npm run test:backup
 

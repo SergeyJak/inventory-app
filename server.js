@@ -154,6 +154,11 @@ function datasetFingerprint(rows) {
   return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
 
+function validNonnegativeAmount(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+    Number.isFinite(Number(value)) && Number(value) >= 0;
+}
+
 function validateCriticalDataset(key, rows) {
   if (!CRITICAL_DATA_KEYS.has(key)) return;
   if (!Array.isArray(rows)) throw new Error(`Invalid dataset for ${key}: expected array`);
@@ -165,10 +170,28 @@ function validateCriticalDataset(key, rows) {
     if (ids.has(id)) throw new Error(`Duplicate id in ${key}: ${id}`);
     ids.add(id);
     if (key === 'products') {
+      for (const field of ['sellPrice', 'purchasePrice', 'buyPrice']) {
+        if (row[field] != null && !validNonnegativeAmount(row[field])) {
+          throw new Error(`Invalid product price: ${field}`);
+        }
+      }
       for (const lot of Array.isArray(row.lots) ? row.lots : []) {
-        if (!Number.isFinite(Number(lot.qty)) || Number(lot.qty) < 0) {
+        if (!lot || !validNonnegativeAmount(lot.qty) || !Number.isSafeInteger(Number(lot.qty))) {
           throw new Error(`Invalid stock qty for product ${id}`);
         }
+        if (lot.buyPrice != null && !validNonnegativeAmount(lot.buyPrice)) {
+          throw new Error('Invalid lot purchase price');
+        }
+      }
+    }
+    if (key === 'transactions') {
+      for (const field of ['price', 'total', 'costTotal']) {
+        if (row[field] != null && !validNonnegativeAmount(row[field])) {
+          throw new Error(`Invalid transaction amount: ${field}`);
+        }
+      }
+      if (row.qty != null && (!validNonnegativeAmount(row.qty) || !Number.isSafeInteger(Number(row.qty)))) {
+        throw new Error('Invalid transaction quantity');
       }
     }
   }
@@ -1460,6 +1483,38 @@ const INVENTORY_PUBLIC_FILES = new Map([
   ['/favicon.ico', 'favicon.ico'],
 ]);
 const assistantQuestionRate = new Map();
+const inventoryLoginRate = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_MAX_BUCKETS = 10000;
+let nextLoginRateCleanup = 0;
+
+// Use Express's trusted-proxy boundary, not the client-controlled first XFF entry.
+function inventoryLoginAllowed(req, res, next) {
+  const now = Date.now();
+  if (now >= nextLoginRateCleanup) {
+    for (const [key, bucket] of inventoryLoginRate) {
+      if (bucket.resetAt <= now) inventoryLoginRate.delete(key);
+    }
+    nextLoginRateCleanup = now + 60 * 1000;
+  }
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  let bucket = inventoryLoginRate.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    if (!bucket && inventoryLoginRate.size >= LOGIN_MAX_BUCKETS) {
+      res.set('Retry-After', '60');
+      return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+    }
+    bucket = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+    inventoryLoginRate.set(key, bucket);
+  }
+  if (bucket.count >= LOGIN_MAX_ATTEMPTS) {
+    res.set('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))));
+    return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+  }
+  bucket.count++;
+  next();
+}
 
 function setSecurityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY');
@@ -1926,7 +1981,11 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   try {
-    req.user = jwt.verify(auth.slice(7), JWT_SECRET);
+    const payload = jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] });
+    if (!payload || !['admin', 'viewer'].includes(payload.role)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    req.user = payload;
     next();
   } catch {
     res.status(401).json({ error: 'Token invalid or expired' });
@@ -1961,7 +2020,8 @@ process.once('SIGTERM', () => { shutdown('SIGTERM').catch(() => process.exit(1))
 process.once('SIGINT', () => { shutdown('SIGINT').catch(() => process.exit(1)); });
 
 // ── LOGIN ────────────────────────────────────────────────────
-app.post('/api/login', requireInventoryHost, async (req, res, next) => {
+app.post('/api/login', requireInventoryHost, inventoryLoginAllowed, async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
     return res.status(400).json({ error: 'Username and password required' });
@@ -1978,7 +2038,7 @@ app.post('/api/login', requireInventoryHost, async (req, res, next) => {
   const token = jwt.sign(
     { username: user.username, role: user.role },
     JWT_SECRET,
-    { expiresIn: '7d' }
+    { algorithm: 'HS256', expiresIn: '12h' }
   );
   res.json({ token, role: user.role, username: user.username });
 });
@@ -2050,7 +2110,7 @@ function assistantRateAllowed(req, bucket = 'create', limit = 12) {
 }
 
 function assistantRateKey(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 function readAssistantQuestionsFile() {
@@ -2773,6 +2833,17 @@ async function createAssistantQuestion(entry) {
   existing.push(record);
   writeAssistantQuestionsFile(existing);
   return id;
+}
+
+// A record-scoped capability proves possession of the creation response without
+// exposing database identifiers as authorization or storing new secrets in MongoDB.
+function assistantFeedbackToken(id) {
+  return crypto.createHmac('sha256', JWT_SECRET).update('assistant-feedback:v1:' + id).digest('hex');
+}
+
+function validAssistantFeedbackToken(id, token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
+  return crypto.timingSafeEqual(Buffer.from(token, 'hex'), Buffer.from(assistantFeedbackToken(id), 'hex'));
 }
 
 async function updateAssistantFeedback(id, feedback) {
@@ -3657,7 +3728,7 @@ app.post('/api/public/assistant-question', async (req, res) => {
       createdAt,
     };
     const id = await createAssistantQuestion(entry);
-    res.json({ ok: true, id });
+    res.json({ ok: true, id, feedbackToken: assistantFeedbackToken(id) });
   } catch (e) {
     console.error('Assistant question route error:', e.message);
     res.json({ ok: true });
@@ -3669,6 +3740,9 @@ app.patch('/api/public/assistant-question/:id/feedback', async (req, res) => {
     if (!assistantRateAllowed(req, 'feedback', 30)) return res.status(429).json({ ok: false });
     const feedback = req.body?.feedback;
     if (!['helpful', 'not_helpful'].includes(feedback)) return res.status(400).json({ error: 'Invalid feedback' });
+    if (!validAssistantFeedbackToken(req.params.id, req.body?.feedbackToken)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const ok = await updateAssistantFeedback(req.params.id, feedback);
     if (!ok) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true });
@@ -3849,7 +3923,7 @@ function sanitizeFinanceEntry(raw, kind) {
   const amount = Number(entry.amount);
   const createdAt = sanitizeAssistantText(entry.createdAt, 40) || new Date().toISOString();
   const note = sanitizeAssistantText(entry.note, 500);
-  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) return null;
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !validNonnegativeAmount(entry.amount) || !(amount > 0)) return null;
   if (kind === 'income') {
     return {
       id, type, date, amount,
@@ -3882,7 +3956,7 @@ function sanitizeInvoiceDraft(raw) {
   const type = sanitizeAssistantText(value.type, 60);
   const date = sanitizeAssistantText(value.date, 10);
   const amount = Number(value.amount);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validNonnegativeAmount(value.amount) || !(amount > 0)) return null;
   return {
     type,
     date,
