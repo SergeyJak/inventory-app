@@ -109,7 +109,7 @@ test('a disk error on the second JSON file rolls back both files and retains a r
   } };
   const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'EIO');
     assert.deepEqual(JSON.parse(fs.readFileSync(FILES.products)), product);
@@ -133,7 +133,7 @@ test('failed write and failed rollback make JSON reads fail closed until recover
   } };
   const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'ENOSPC');
     await assert.rejects(sandbox.dbGetAll(), /simulated full disk/, 'inconsistent stock/history must never be returned');
