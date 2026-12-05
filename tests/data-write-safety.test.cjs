@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { startServer } = require('./helpers/safety-server.cjs');
 const { backupFixture } = require('./helpers/backup-fixture.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
@@ -107,9 +108,9 @@ test('a disk error on the second JSON file rolls back both files and retains a r
     if (to === FILES.transactions && !failed) { failed = true; throw Object.assign(new Error('simulated disk error'), { code: 'EIO' }); }
     return fs.renameSync(from,to);
   } };
-  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
+  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, isDeepStrictEqual, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','normalizeCriticalRow','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'EIO');
     assert.deepEqual(JSON.parse(fs.readFileSync(FILES.products)), product);
@@ -131,9 +132,9 @@ test('failed write and failed rollback make JSON reads fail closed until recover
     if (broken) throw Object.assign(new Error('simulated full disk'), { code: 'ENOSPC' });
     return fs.renameSync(from,to);
   } };
-  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
+  const sandbox = { DATA_DIR: dir, FILES, fs: failingFs, path, crypto, isDeepStrictEqual, USE_MONGO: false, CRITICAL_DATA_KEYS: new Set(['products','transactions']) };
   vm.createContext(sandbox);
-  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
+  for (const name of ['canonicalValue','datasetFingerprint','validNonnegativeAmount', 'validateCriticalDataset','normalizeCriticalRow','dataWriteError','atomicWriteFile','recoverPendingDataWrite','prepareCriticalReplacement','replaceCriticalDatasets','dbGetAll']) vm.runInContext(fn(name), sandbox);
   try {
     await assert.rejects(sandbox.replaceCriticalDatasets({ products: [], transactions: [{ id: 'sale', type: 'sale' }] }), e => e.code === 'ENOSPC');
     await assert.rejects(sandbox.dbGetAll(), /simulated full disk/, 'inconsistent stock/history must never be returned');

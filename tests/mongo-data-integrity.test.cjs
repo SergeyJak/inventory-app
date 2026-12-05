@@ -51,11 +51,12 @@ const helperSource = [
   server.match(/function canonicalValue\(value\) \{[\s\S]*?\n\}/)?.[0],
   server.match(/function datasetFingerprint\(rows\) \{[\s\S]*?\n\}/)?.[0],
   server.match(/function validNonnegativeAmount\(value\) \{[\s\S]*?\n\}/)?.[0],
-  server.match(/function validateCriticalDataset\(key, rows\) \{[\s\S]*?\n\}/)?.[0],
+  server.match(/function validateCriticalDataset\([\s\S]*?\n\}/)?.[0],
+  server.match(/function normalizeCriticalRow\(key, row\) \{[\s\S]*?\n\}/)?.[0],
 ].join('\n');
 assert.ok(!helperSource.includes('undefined'), 'data-integrity helper functions must be extractable');
 
-const sandbox = { Set, JSON, String, Number, Array, crypto };
+const sandbox = { Set, JSON, String, Number, Array, crypto, isDeepStrictEqual: require('node:util').isDeepStrictEqual };
 vm.createContext(sandbox);
 vm.runInContext(helperSource, sandbox);
 

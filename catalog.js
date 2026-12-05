@@ -1368,6 +1368,12 @@ faqMessages.addEventListener('click', event => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ feedback, feedbackToken }),
     }).then(res => {
+      if (res.status === 403 || res.status === 404) {
+        box.setAttribute('role', 'status');
+        box.querySelector('span').textContent = dict('faq.feedbackReload') ||
+          'Refresh the page and ask again to leave feedback.';
+        return;
+      }
       if (!res.ok) throw new Error('feedback failed');
       box.classList.add('is-sent');
       box.querySelector('span').textContent = dict('faq.feedbackThanks') || 'Thanks';

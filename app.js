@@ -55,14 +55,16 @@ function saveHostSubscriptions(data) {
   _persist('hostSubscriptions', data);
 }
 
-function _persist(key, data) {
+function _persist(key, data, { preserveForm = false, onSessionExpired, baseFingerprint } = {}) {
   const previous = _persistChains[key] || Promise.resolve(true);
   const next = previous.catch(() => false).then(async () => {
-    const expectedFingerprint = _cacheMeta[key];
+    const expectedFingerprint = baseFingerprint ?? _cacheMeta[key];
     if (!expectedFingerprint) {
       console.error('Save blocked: missing data version for', key);
-      showToast('Данные устарели. Обновляю страницу для безопасного сохранения.', 'error');
-      setTimeout(() => location.reload(), 800);
+      showToast(preserveForm
+        ? 'Нет актуальной версии склада. Скопируйте введённые данные и обновите страницу.'
+        : 'Данные устарели. Обновляю страницу для безопасного сохранения.', 'error');
+      if (!preserveForm) setTimeout(() => location.reload(), 800);
       return false;
     }
 
@@ -74,13 +76,22 @@ function _persist(key, data) {
       });
       const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (res.status === 409 || res.status === 428) {
-          showToast('Данные изменились в другой вкладке. Страница будет обновлена.', 'error');
-          setTimeout(() => location.reload(), 800);
+        if (res.status === 401 && onSessionExpired) {
+          onSessionExpired();
+          showToast('Сессия истекла. Войдите снова и повторите сохранение.', 'error');
+        } else if (res.status === 409 || res.status === 428) {
+          showToast(preserveForm
+            ? 'Склад изменился. Скопируйте введённые данные и обновите страницу.'
+            : 'Данные изменились в другой вкладке. Страница будет обновлена.', 'error');
+          if (!preserveForm) setTimeout(() => location.reload(), 800);
         } else {
           showToast('Ошибка сохранения: ' + (result.error || ('HTTP ' + res.status)), 'error');
         }
         console.error('Save error:', key, result.error || res.status);
+        return false;
+      }
+      if (preserveForm && result.ok !== true) {
+        showToast('Сервер не подтвердил сохранение. Введённые данные оставлены в форме.', 'error');
         return false;
       }
       if (result.fingerprint) _cacheMeta[key] = result.fingerprint;
@@ -156,7 +167,7 @@ function migrateToLots() {
   if (changed) saveProducts(products);
 }
 
-function getStock(p)      { return (p.lots || []).reduce((s, l) => s + l.qty, 0); }
+function getStock(p)      { return (Array.isArray(p.lots) ? p.lots : []).reduce((s, l) => s + (Number(l.qty) || 0), 0); }
 function getStockValue(p) { return (p.lots || []).reduce((s, l) => s + l.qty * l.buyPrice, 0); }
 function getNextLotPrice(p) {
   const lots = (p.lots || []).filter(l => l.qty > 0);
@@ -658,48 +669,69 @@ function renderProducts() {
   tbody.innerHTML = sorted.map(p => renderProductRows(p, 8)).join('');
 }
 
-function saveProduct() {
+let productSavePending = false;
+async function saveProduct() {
+  if (productSavePending) return;
   const id          = document.getElementById('edit-product-id').value;
   const productType = document.getElementById('p-type').value;
   const color       = document.getElementById('p-color').value;
   const buy         = parseFloat(document.getElementById('p-buy').value);
   const sell        = parseFloat(document.getElementById('p-sell').value);
-  const stock       = parseInt(document.getElementById('p-stock').value);
+  const stock       = Number(document.getElementById('p-stock').value);
   const dateVal     = document.getElementById('p-date').value;
 
-  if (isNaN(sell) || sell < 0) return showToast('Укажите корректную цену продажи', 'error');
+  if (!Number.isFinite(sell) || sell < 0) return showToast('Укажите корректную цену продажи', 'error');
 
-  const products = loadProducts();
+  const products = structuredClone(loadProducts());
   const label = `${productType} / ${color}`;
 
   if (id) {
     const idx = products.findIndex(p => p.id === id);
-    if (idx >= 0) {
-      products[idx].productType = productType;
-      products[idx].color       = color;
-      products[idx].sellPrice   = sell;
-      if (dateVal) products[idx].arrivalDate = dateVal;
-      if (!isNaN(buy) && buy > 0) {
-        const lots = products[idx].lots || [];
-        if (lots.length === 0)      products[idx].refBuyPrice = buy;
-        else if (lots.length === 1) lots[0].buyPrice = buy;
-      }
+    if (idx < 0) return showToast('Товар не найден. Обновите страницу.', 'error');
+    const product = products[idx];
+    product.productType = productType;
+    product.color = color;
+    product.sellPrice = sell;
+    if (dateVal) product.arrivalDate = dateVal;
+    if (Number.isFinite(buy) && buy > 0) {
+      const lots = Array.isArray(product.lots) ? product.lots : [];
+      if (lots.length === 0) product.refBuyPrice = buy;
+      else if (lots.length === 1) lots[0].buyPrice = buy;
     }
-    showToast(`«${label}» обновлён`);
   } else {
-    if (isNaN(buy) || buy < 0) return showToast('Укажите корректную цену закупки', 'error');
+    if (!Number.isFinite(buy) || buy < 0) return showToast('Укажите корректную цену закупки', 'error');
     if (!dateVal)              return showToast('Укажите дату поступления', 'error');
     if (products.some(p => p.productType === productType && p.color.toLowerCase() === color.toLowerCase())) {
       return showToast(`«${label}» уже есть в каталоге`, 'error');
     }
-    const initialStock = (!isNaN(stock) && stock > 0) ? stock : 0;
+    if (!Number.isSafeInteger(stock) || stock < 0) return showToast('Укажите целый начальный остаток', 'error');
+    const initialStock = stock;
     const initialLots  = initialStock > 0 ? [{ qty: initialStock, buyPrice: buy, date: dateVal }] : [];
     products.push({ id: genId(), productType, color, sellPrice: sell, arrivalDate: dateVal, lots: initialLots });
-    showToast(`«${label}» добавлен`);
   }
-  saveProducts(products);
-  clearProductForm();
-  renderProducts();
+  productSavePending = true;
+  const notice = document.getElementById('product-session-expired');
+  notice.hidden = true;
+  const controls = [...document.querySelectorAll('#product-form input, #product-form select, #product-form button')];
+  const disabled = controls.map(control => control.disabled);
+  for (const control of controls) control.disabled = true;
+  try {
+    const saved = await _persist('products', products, {
+      preserveForm: true,
+      baseFingerprint: _cacheMeta.products,
+      onSessionExpired: () => { notice.hidden = false; },
+    });
+    if (!saved) return;
+    _cache.products = products;
+    clearProductForm();
+    renderProducts();
+    renderDashboard();
+    showToast(id ? `«${label}» обновлён` : `«${label}» добавлен`);
+  } finally {
+    productSavePending = false;
+    controls.forEach((control, index) => { control.disabled = disabled[index]; });
+    checkProductForm();
+  }
 }
 
 function editProduct(id) {
@@ -736,6 +768,7 @@ function changeSellPrice(id) {
 function cancelProductEdit() { clearProductForm(); }
 
 function clearProductForm() {
+  document.getElementById('product-session-expired').hidden = true;
   document.getElementById('edit-product-id').value = '';
   document.getElementById('p-type').selectedIndex  = 0;
   document.getElementById('p-color').selectedIndex = 0;

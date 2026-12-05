@@ -65,6 +65,7 @@ window.catalogTranslations = {
       feedbackHelpful: 'Да',
       feedbackNotHelpful: 'Нет',
       feedbackThanks: 'Спасибо за оценку',
+      feedbackReload: 'Обновите страницу и задайте вопрос снова, чтобы оставить оценку.',
     },
     assistantV2: {
       showProduct: 'Показать в каталоге',
@@ -335,6 +336,7 @@ window.catalogTranslations = {
       feedbackHelpful: 'Noderēja',
       feedbackNotHelpful: 'Nenoderēja',
       feedbackThanks: 'Paldies par vērtējumu',
+      feedbackReload: 'Atjaunojiet lapu un uzdodiet jautājumu vēlreiz, lai atstātu vērtējumu.',
     },
     assistantV2: {
       showProduct: 'Parādīt katalogā',
@@ -573,6 +575,7 @@ window.catalogTranslations = {
       feedbackHelpful: 'Useful',
       feedbackNotHelpful: 'Not useful',
       feedbackThanks: 'Thanks for the feedback',
+      feedbackReload: 'Refresh the page and ask again to leave feedback.',
     },
     assistantV2: {
       showProduct: 'Show in catalog',

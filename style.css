@@ -101,6 +101,9 @@ tr.andrey-total-row td { background: #fef3c7; border-top: 2px solid #f59e0b; pad
 
 /* ========== FORM CARD ========== */
 .form-card { background: #fff; border-radius: 12px; padding: 24px 28px; box-shadow: 0 1px 6px rgba(0,0,0,0.08); margin-bottom: 24px; max-width: 560px; }
+#product-session-expired:not([hidden]) { display: block; padding: 10px 12px; margin: 0 0 12px; border-radius: 6px; background: #fff7ed; color: #7c2d12; }
+#product-session-expired a { color: inherit; font-weight: 600; }
+
 .form-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
 .form-row label { font-size: 0.85rem; font-weight: 600; color: #475569; }
 .form-row input, .form-row select { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 9px 12px; font-size: 0.95rem; transition: border-color 0.2s, box-shadow 0.2s; outline: none; background: #fff; color: #1a1a2e; }
