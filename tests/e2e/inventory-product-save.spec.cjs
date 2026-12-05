@@ -118,8 +118,12 @@ test('legacy import confirms the server writes and redraws the inventory without
   await page.locator('#import-json').evaluate((input, value) => { input.value = value; }, JSON.stringify({ p: [old] }));
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  if (testInfo.project.name === 'mobile-chromium') {
+    // The wide table must scroll in its own region, not enlarge the page.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
   const submit = dialog.getByRole('button', { name: /Импортировать/ });
-  await expect(submit).toBeInViewport();
+  await expect(submit).toBeInViewport({ ratio: 1 });
   if (testInfo.project.name === 'mobile-chromium') await submit.tap();
   else await submit.click();
   await expect(page.locator('#toast')).toContainText('Импортировано: 1 товаров');

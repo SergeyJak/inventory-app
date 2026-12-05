@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Учёт товаров</title>
-  <link rel="stylesheet" href="style.css?v=20261205-stock-dialog" />
+  <link rel="stylesheet" href="style.css?v=20261205-stock-viewport" />
 </head>
 <body class="app-routing-pending">
 
 <!-- IMPORT MODAL -->
 <dialog id="import-modal" aria-labelledby="import-title">
   <div class="import-modal-body">
-    <h3 id="import-title">📥 Импорт данных из старой версии</h3>
+    <h3 id="import-title" tabindex="-1" autofocus>📥 Импорт данных из старой версии</h3>
     <p>
       <strong>Шаг 1:</strong> Открой старый файл через <code>file://</code> в браузере<br>
       <strong>Шаг 2:</strong> Нажми F12 → Консоль (Console)<br>
@@ -69,10 +69,12 @@
       <span>Показать весь список</span>
     </label>
   </div>
+  <div class="inventory-table-scroll" tabindex="0" role="region" aria-label="Остатки на складе">
   <table id="stock-table">
     <thead><tr><th>Тип</th><th>Цвет</th><th>Цена закупки</th><th>Цена продажи</th><th>Остаток (шт.)</th><th>Стоимость остатка</th><th>Маржа</th></tr></thead>
     <tbody id="stock-tbody"></tbody>
   </table>
+  </div>
   </div>
 
   <div id="dash-andrey" style="display:none">
@@ -154,10 +156,12 @@
       <button onclick="cancelProductEdit()" class="btn-secondary" id="cancel-product-btn" style="display:none">Отмена</button>
     </div>
   </div>
+  <div class="inventory-table-scroll" tabindex="0" role="region" aria-label="Каталог товаров">
   <table id="products-table">
     <thead><tr><th>Тип</th><th>Цвет</th><th>Закупка</th><th>Продажа</th><th>Остаток</th><th>Дата поступления</th><th>Маржа</th><th>Действия</th></tr></thead>
     <tbody id="products-tbody"></tbody>
   </table>
+  </div>
 </section>
 
 <!-- ===== ACCOUNTS ===== -->
@@ -482,6 +486,6 @@
 <div id="toast"></div>
 
 <script src="navigation.js"></script>
-<script src="app.js?v=20261205-stock-dialog"></script>
+<script src="app.js?v=20261205-stock-viewport"></script>
 </body>
 </html>
