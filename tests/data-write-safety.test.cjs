@@ -166,3 +166,48 @@ test('website-file restore snapshots originals and recovers an interrupted multi
     assert.equal(fs.existsSync(path.join(dataDir, '.asset-write-journal.json')), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('queued price edit cannot replace the stock snapshot after an overlapping product insert', async () => {
+  const s = await startServer({}, dir => {
+    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify(product));
+  });
+  const sandbox = { _persistChains: {}, _cacheMeta: {}, Promise, console, showToast() {}, setTimeout() {},
+    authHeaders: () => ({}), fetch: (url, options) => s.request(url, { method: options.method, body: JSON.parse(options.body) }),
+  };
+  try {
+    sandbox._cacheMeta = (await (await s.request('/api/data')).json())._meta.fingerprints;
+    vm.runInNewContext(fn('_persist', client), sandbox);
+    const newProduct = { id: 'p2', productType: 'Lite 2', sellPrice: 90 };
+    const insertion = sandbox._persist('products', [...product, newProduct], { preserveForm: true });
+    const queued = sandbox._persist('products', [{ ...product[0], sellPrice: 101 }], { preserveForm: true });
+    assert.equal(await insertion, true);
+    assert.equal(await queued, false);
+    const current = (await (await s.request('/api/data')).json()).products;
+    assert.deepEqual(current, [...product, newProduct]);
+    assert.equal(await sandbox._persist('products', [{ ...product[0], sellPrice: 101 }, newProduct], { preserveForm: true }), true);
+    assert.deepEqual((await (await s.request('/api/data')).json()).products, [{ ...product[0], sellPrice: 101 }, newProduct]);
+  } finally { await s.close(); }
+});
+
+test('exported ZIP with unchanged historical stock can restore while new incompatible rows are refused', async () => {
+  const legacy = { id: 'historic', productType: 'Lite 2', stock: 1.5, sellPrice: 90 };
+  const s = await startServer({}, dir => {
+    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify([...product, legacy]));
+  });
+  const bodyFor = backupBase64 => ({ backupBase64, sections: ['products'], confirm: true });
+  const restore = body => s.request('/api/backups/import', { method: 'POST', body });
+  try {
+    const exported = await s.request('/api/backups/export', { method: 'POST', body: { sections: ['products'] } });
+    assert.equal(exported.status, 200);
+    const archive = Buffer.from(await exported.arrayBuffer()).toString('base64');
+    assert.equal((await s.request('/api/save', { method: 'POST', body: {
+      key: 'products', data: [{ ...product[0], sellPrice: 110 }, legacy],
+    } })).status, 200);
+    assert.equal((await restore(bodyFor(archive))).status, 200);
+    const differentArchive = backupFixture(['products'], { 'products.json': [
+      ...product, { ...legacy, id: 'new-incompatible' },
+    ] }).toString('base64');
+    assert.equal((await restore(bodyFor(differentArchive))).status, 400);
+    assert.deepEqual((await (await s.request('/api/data')).json()).products, [...product, legacy]);
+  } finally { await s.close(); }
+});

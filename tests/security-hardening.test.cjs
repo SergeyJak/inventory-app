@@ -107,14 +107,15 @@ test('invalid prices, quantities and nonfinite finance amounts cannot mutate dat
 
 test('normalizes valid amounts without letting a legacy product block an unrelated sale', async () => {
   const legacy = { id: 'legacy', sellPrice: 40, lots: [{ qty: 1.5, buyPrice: 10 }] };
+  const noLots = { id: 'legacy-no-lots', stock: 2.5, sellPrice: 50, buyPrice: 20 };
   const selling = { id: 'selling', sellPrice: 100, lots: [{ qty: 3, buyPrice: 50 }] };
   const s = await startServer({}, dir => {
-    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify([legacy, selling]));
+    fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify([legacy, selling, noLots]));
   });
   try {
     const data = await (await s.request('/api/data')).json();
-    const sale = { id: 'sale', type: 'sale', productId: selling.id, qty: '1', price: '100', total: '100', costTotal: '50' };
-    const products = [legacy, { ...selling, refBuyPrice: '50', lots: [{ qty: '2', buyPrice: '50' }] }];
+    const sale = { id: 'sale', type: 'sale', productId: selling.id, qty: '1', price: '100', total: '100', costTotal: '105', profit: '-5' };
+    const products = [legacy, { ...selling, refBuyPrice: '50', lots: [{ qty: '2', buyPrice: '50' }] }, noLots];
     const move = await s.request('/api/inventory/movement', {
       method: 'POST', body: { products, transactions: [sale], expectedFingerprints: data._meta.fingerprints },
     });
@@ -122,7 +123,8 @@ test('normalizes valid amounts without letting a legacy product block an unrelat
     const saved = await (await s.request('/api/data')).json();
     assert.deepEqual(saved.products[0], legacy);
     assert.deepEqual(saved.products[1], { ...selling, refBuyPrice: 50, lots: [{ qty: 2, buyPrice: 50 }] });
-    assert.deepEqual(saved.transactions[0], { ...sale, qty: 1, price: 100, total: 100, costTotal: 50 });
+    assert.deepEqual(saved.products[2], noLots);
+    assert.deepEqual(saved.transactions[0], { ...sale, qty: 1, price: 100, total: 100, costTotal: 105, profit: -5 });
   } finally { await s.close(); }
 });
 

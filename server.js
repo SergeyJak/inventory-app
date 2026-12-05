@@ -232,6 +232,13 @@ function normalizeCriticalRow(key, row) {
   if (key === 'transactions') {
     const tx = { ...row };
     assignAmounts(tx, ['price', 'total', 'costTotal']);
+    if (tx.profit != null) {
+      if (!(typeof tx.profit === 'number' || typeof tx.profit === 'string' && tx.profit.trim() !== '') ||
+          !Number.isFinite(Number(tx.profit))) {
+        throw new Error('Invalid transaction profit');
+      }
+      tx.profit = Number(tx.profit);
+    }
     if (tx.qty != null) {
       if (!validNonnegativeAmount(tx.qty) || !Number.isSafeInteger(Number(tx.qty))) {
         throw new Error('Invalid transaction quantity');
@@ -1031,8 +1038,9 @@ async function restoreBackup(buffer, sections, options = {}) {
     restored.push('translations');
   }
 
-  // Reject every malformed selected section before changing any data or assets.
-  for (const [key, rows] of Object.entries(changes)) validateCriticalDataset(key, rows);
+  // Inventory sections are validated against the current snapshot inside the
+  // atomic replacement. A ZIP can retain an identical already-stored legacy
+  // row, but importing an archive does not bypass validation for new data.
   if (Object.keys(changes).length && Object.keys(textUpdates).length) {
     throw dataWriteError('MIXED_BACKUP_RESTORE', 'Восстанавливайте данные склада и FAQ/переводы отдельными операциями.');
   }
@@ -1048,7 +1056,11 @@ async function restoreBackup(buffer, sections, options = {}) {
 }
 
 function getProductStock(product) {
-  return (product.lots || []).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
+  if (Array.isArray(product.lots)) return product.lots.reduce((sum, lot) => sum + (Number(lot?.qty) || 0), 0);
+  if (Object.hasOwn(product, 'lots')) return 0;
+  const qty = Number(product.stock);
+  const buyPrice = Number(product.buyPrice ?? 0);
+  return Number.isSafeInteger(qty) && qty > 0 && Number.isFinite(buyPrice) && buyPrice >= 0 ? qty : 0;
 }
 
 function publicProduct(product) {

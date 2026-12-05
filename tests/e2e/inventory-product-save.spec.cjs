@@ -50,3 +50,42 @@ test('product form keeps edits through an expired session and only confirms a sa
   await expect(expired).toBeHidden();
   await expect(page.locator('#toast')).toContainText('добавлен');
 });
+
+test('opening the stock view never rewrites an incompatible legacy row, and another item can sell', async ({ page }) => {
+  const historical = { id: 'old', productType: 'Лайт 2', color: 'Розовый', stock: 1.5, sellPrice: 70, buyPrice: 25 };
+  const selling = { id: 'selling', productType: 'Мини 3', color: 'Серый', sellPrice: 100, lots: [{ qty: 3, buyPrice: 50 }] };
+  await page.addInitScript(() => {
+    localStorage.setItem('inv_token', 'e2e-admin');
+    localStorage.setItem('inv_role', 'admin');
+  });
+  await page.route('**/api/data', route => route.fulfill({ json: {
+    products: [historical, selling],
+    _meta: { fingerprints: { products: 'products-version', transactions: 'transactions-version' } },
+  } }));
+  let unsolicitedSaves = 0;
+  let movement;
+  await page.route('**/api/save', route => {
+    unsolicitedSaves++;
+    return route.fulfill({ status: 400, json: { error: 'Unexpected write on page load' } });
+  });
+  await page.route('**/api/inventory/movement', route => {
+    movement = route.request().postDataJSON();
+    return route.fulfill({ json: { ok: true, fingerprints: { products: 'new-products', transactions: 'new-sales' } } });
+  });
+  await page.goto('/index.html#/sales');
+  await expect(page.locator('body')).not.toHaveClass(/app-routing-pending/);
+  await page.locator('#sale-product').selectOption('selling');
+  await page.evaluate(() => {
+    for (const [id, value] of [['sale-qty', '1'], ['sale-date', '2026-12-05']]) {
+      const field = document.getElementById(id);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await page.locator('#record-sale-btn').click();
+  await expect(page.locator('#toast')).toContainText('Продано');
+  expect(unsolicitedSaves).toBe(0);
+  expect(movement.products[0]).toEqual(historical);
+  expect(movement.products[1].lots[0].qty).toBe(2);
+  expect(movement.transactions[0].profit).toBe(50);
+});

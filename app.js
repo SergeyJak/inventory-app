@@ -34,9 +34,10 @@ function loadAndreyReturns()   { return _cache.andreyReturns; }
 function loadSubAccounts()     { return _cache.subAccounts; }
 function loadHostSubscriptions() { return _cache.hostSubscriptions; }
 
-function saveProducts(data) {
+async function saveProducts(data) {
+  if (!await _persist('products', data)) return false;
   _cache.products = data;
-  _persist('products', data);
+  return true;
 }
 function saveTransactions(data) {
   _cache.transactions = data;
@@ -57,8 +58,11 @@ function saveHostSubscriptions(data) {
 
 function _persist(key, data, { preserveForm = false, onSessionExpired, baseFingerprint } = {}) {
   const previous = _persistChains[key] || Promise.resolve(true);
+  // A queued snapshot must keep the version it was built from, not a version
+  // written by a different action while this one was waiting.
+  const snapshotVersion = baseFingerprint ?? _cacheMeta[key];
   const next = previous.catch(() => false).then(async () => {
-    const expectedFingerprint = baseFingerprint ?? _cacheMeta[key];
+    const expectedFingerprint = ['products', 'transactions'].includes(key) ? snapshotVersion : (baseFingerprint ?? _cacheMeta[key]);
     if (!expectedFingerprint) {
       console.error('Save blocked: missing data version for', key);
       showToast(preserveForm
@@ -153,24 +157,21 @@ function genId() {
 function pLabel(p) { return `${p.productType} / ${p.color}`; }
 
 // ========== FIFO LOT HELPERS ==========
-function migrateToLots() {
-  const products = loadProducts();
-  let changed = false;
-  products.forEach(p => {
-    if (!p.lots) {
-      p.lots = (p.stock > 0)
-        ? [{ qty: p.stock, buyPrice: p.buyPrice || 0, date: p.arrivalDate || '' }]
-        : [];
-      changed = true;
-    }
-  });
-  if (changed) saveProducts(products);
+function lotsForProduct(product) {
+  if (Array.isArray(product.lots)) return product.lots;
+  if (Object.hasOwn(product, 'lots')) return [];
+  const qty = Number(product.stock);
+  const buyPrice = Number(product.buyPrice ?? 0);
+  // Read legacy rows without rewriting the storage snapshot. Only the product
+  // explicitly changed by a write gets its compatible legacy lot materialized.
+  if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(buyPrice) || buyPrice < 0) return [];
+  return [{ qty, buyPrice, date: product.arrivalDate || '' }];
 }
 
-function getStock(p)      { return (Array.isArray(p.lots) ? p.lots : []).reduce((s, l) => s + (Number(l.qty) || 0), 0); }
-function getStockValue(p) { return (p.lots || []).reduce((s, l) => s + l.qty * l.buyPrice, 0); }
+function getStock(p)      { return lotsForProduct(p).reduce((s, l) => s + (Number(l.qty) || 0), 0); }
+function getStockValue(p) { return lotsForProduct(p).reduce((s, l) => s + l.qty * l.buyPrice, 0); }
 function getNextLotPrice(p) {
-  const lots = (p.lots || []).filter(l => l.qty > 0);
+  const lots = lotsForProduct(p).filter(l => l.qty > 0);
   return lots.length ? lots[0].buyPrice : 0;
 }
 
@@ -178,7 +179,7 @@ function consumeFIFO(p, qty) {
   let remaining = qty;
   let costTotal = 0;
   const newLots = [];
-  for (const lot of (p.lots || [])) {
+  for (const lot of lotsForProduct(p)) {
     if (remaining <= 0) { newLots.push(lot); continue; }
     if (lot.qty <= remaining) {
       costTotal += lot.qty * lot.buyPrice;
@@ -196,7 +197,7 @@ function consumeFIFO(p, qty) {
 function previewFIFOCost(p, qty) {
   let remaining = qty;
   let cost = 0;
-  for (const lot of (p.lots || [])) {
+  for (const lot of lotsForProduct(p)) {
     if (remaining <= 0) break;
     const take = Math.min(lot.qty, remaining);
     cost += take * lot.buyPrice;
@@ -219,7 +220,7 @@ function typeClass(type) {
 }
 
 function renderProductRows(p, colCount) {
-  const lots     = (p.lots || []).filter(l => l.qty > 0);
+  const lots     = lotsForProduct(p).filter(l => l.qty > 0);
   const stock    = getStock(p);
   const stockVal = getStockValue(p);
   const arrival  = p.arrivalDate
@@ -488,10 +489,10 @@ function renderDashboard() {
   const products = loadProducts();
   const txs  = loadTransactions();
   const sales = txs.filter(t => t.type === 'sale');
-  const totalRevenue  = sales.reduce((s, t) => s + t.total, 0);
-  const totalCostSold = sales.reduce((s, t) => s + t.costTotal, 0);
-  const totalProfit   = sales.reduce((s, t) => s + t.profit, 0);
-  const soldQty       = sales.reduce((s, t) => s + t.qty, 0);
+  const totalRevenue  = sales.reduce((s, t) => s + (Number(t.total) || 0), 0);
+  const totalCostSold = sales.reduce((s, t) => s + (Number(t.costTotal) || 0), 0);
+  const totalProfit   = sales.reduce((s, t) => s + (Number(t.profit) || 0), 0);
+  const soldQty       = sales.reduce((s, t) => s + (Number(t.qty) || 0), 0);
   const stockQty      = products.reduce((s, p) => s + getStock(p), 0);
   const stockValue    = products.reduce((s, p) => s + getStockValue(p), 0);
 
@@ -550,7 +551,7 @@ function renderAndrey() {
   let stockTotal = 0;
   const stockRows = [];
   sorted.forEach(p => {
-    const lots = (p.lots || []).filter(l => l.qty > 0);
+    const lots = lotsForProduct(p).filter(l => l.qty > 0);
     const span = lots.length;
     lots.forEach((l, i) => {
       const margin   = p.sellPrice - l.buyPrice;
@@ -581,9 +582,9 @@ function renderAndrey() {
   const soldMap = {};
   sales.forEach(tx => {
     if (!soldMap[tx.productLabel]) soldMap[tx.productLabel] = { label: tx.productLabel, qty: 0, costTotal: 0, profit: 0 };
-    soldMap[tx.productLabel].qty       += tx.qty;
-    soldMap[tx.productLabel].costTotal += tx.costTotal;
-    soldMap[tx.productLabel].profit    += tx.profit;
+    soldMap[tx.productLabel].qty       += Number(tx.qty) || 0;
+    soldMap[tx.productLabel].costTotal += Number(tx.costTotal) || 0;
+    soldMap[tx.productLabel].profit    += Number(tx.profit) || 0;
   });
   let soldTotal = 0;
   const soldRows = Object.keys(soldMap).sort().map(k => {
@@ -670,6 +671,11 @@ function renderProducts() {
 }
 
 let productSavePending = false;
+function blockPendingProductSave() {
+  if (!productSavePending) return false;
+  showToast('Сначала дождитесь сохранения товара и повторите действие.', 'info');
+  return true;
+}
 async function saveProduct() {
   if (productSavePending) return;
   const id          = document.getElementById('edit-product-id').value;
@@ -694,9 +700,9 @@ async function saveProduct() {
     product.sellPrice = sell;
     if (dateVal) product.arrivalDate = dateVal;
     if (Number.isFinite(buy) && buy > 0) {
-      const lots = Array.isArray(product.lots) ? product.lots : [];
+      const lots = lotsForProduct(product);
       if (lots.length === 0) product.refBuyPrice = buy;
-      else if (lots.length === 1) lots[0].buyPrice = buy;
+      else if (lots.length === 1) product.lots = [{ ...lots[0], buyPrice: buy }];
     }
   } else {
     if (!Number.isFinite(buy) || buy < 0) return showToast('Укажите корректную цену закупки', 'error');
@@ -735,9 +741,10 @@ async function saveProduct() {
 }
 
 function editProduct(id) {
+  if (blockPendingProductSave()) return;
   const p = loadProducts().find(p => p.id === id);
   if (!p) return;
-  const lots = (p.lots || []).filter(l => l.qty > 0);
+  const lots = lotsForProduct(p).filter(l => l.qty > 0);
   document.getElementById('edit-product-id').value = p.id;
   document.getElementById('p-type').value   = p.productType;
   document.getElementById('p-color').value  = p.color;
@@ -751,15 +758,15 @@ function editProduct(id) {
   checkProductForm();
 }
 
-function changeSellPrice(id) {
-  if (getRole() === 'viewer') return;
-  const products = loadProducts();
+async function changeSellPrice(id) {
+  if (getRole() === 'viewer' || blockPendingProductSave()) return;
+  const products = structuredClone(loadProducts());
   const product = products.find(p => p.id === id);
   if (!product) return;
   const newPrice = parseFloat(prompt(`Новая цена продажи для «${pLabel(product)}» (€):`, product.sellPrice));
-  if (isNaN(newPrice) || newPrice < 0) return showToast('Укажите корректную цену продажи', 'error');
+  if (!Number.isFinite(newPrice) || newPrice < 0) return showToast('Укажите корректную цену продажи', 'error');
   product.sellPrice = newPrice;
-  saveProducts(products);
+  if (!await saveProducts(products)) return;
   renderProducts();
   renderDashboard();
   showToast(`Цена продажи «${pLabel(product)}» обновлена: ${fmt(newPrice)}`);
@@ -781,39 +788,46 @@ function clearProductForm() {
   checkProductForm();
 }
 
-function editLot(productId, lotIdx) {
-  const products = loadProducts();
+async function editLot(productId, lotIdx) {
+  if (blockPendingProductSave()) return;
+  const products = structuredClone(loadProducts());
   const p = products.find(x => x.id === productId);
-  if (!p || !p.lots[lotIdx]) return;
+  if (!p) return;
+  p.lots = lotsForProduct(p);
   const lot = p.lots[lotIdx];
+  if (!lot) return;
   const newPrice = parseFloat(prompt(`Партия ${lotIdx + 1} — новая цена закупки (текущая: ${lot.buyPrice}):`));
   if (isNaN(newPrice) || newPrice <= 0) return;
   p.lots[lotIdx].buyPrice = newPrice;
-  saveProducts(products);
+  if (!await saveProducts(products)) return;
   renderProducts();
   renderDashboard();
   showToast(`Цена П${lotIdx + 1} обновлена: ${fmt(newPrice)}`);
 }
 
-function deleteLot(productId, lotIdx) {
-  const products = loadProducts();
+async function deleteLot(productId, lotIdx) {
+  if (blockPendingProductSave()) return;
+  const products = structuredClone(loadProducts());
   const p = products.find(x => x.id === productId);
-  if (!p || !p.lots[lotIdx]) return;
+  if (!p) return;
+  p.lots = lotsForProduct(p);
   const lot = p.lots[lotIdx];
+  if (!lot) return;
   if (!confirm(`Удалить П${lotIdx + 1}: ${lot.qty} шт. по ${fmt(lot.buyPrice)}?`)) return;
   p.lots.splice(lotIdx, 1);
-  saveProducts(products);
+  if (!await saveProducts(products)) return;
   renderProducts();
   renderDashboard();
   showToast(`П${lotIdx + 1} удалён`, 'info');
 }
 
-function deleteProduct(id) {
-  const products = loadProducts();
+async function deleteProduct(id) {
+  if (blockPendingProductSave()) return;
+  const products = structuredClone(loadProducts());
   const p = products.find(x => x.id === id);
   if (!p) return;
   if (!confirm(`Удалить «${pLabel(p)}»?`)) return;
-  saveProducts(products.filter(x => x.id !== id));
+  if (!await saveProducts(products.filter(x => x.id !== id))) return;
   showToast(`«${pLabel(p)}» удалён`, 'info');
   renderProducts();
 }
@@ -2415,7 +2429,7 @@ async function recordRestock() {
   const products = structuredClone(loadProducts());
   const p = products.find(x => x.id === sel.value);
   if (!p) return showToast('Товар не найден', 'error');
-  p.lots = p.lots || [];
+  p.lots = lotsForProduct(p);
   p.lots.push({ qty, buyPrice: price, date: dateVal });
   delete p.refBuyPrice;
   const total = qty * price;
@@ -2479,7 +2493,7 @@ async function returnOneSaleItem(txId) {
   }
 
   const returnedCost = qty > 0 ? (Number(tx.costTotal) || 0) / qty : 0;
-  product.lots = product.lots || [];
+  product.lots = lotsForProduct(product);
   product.lots.push({ qty: 1, buyPrice: returnedCost, date: new Date().toISOString().slice(0, 10) });
 
   let nextTransactions = txs;
@@ -2555,15 +2569,15 @@ function renderAnnual() {
     const month = d.getMonth();
     if (!byYear[year]) byYear[year] = { qty: 0, revenue: 0, cost: 0, profit: 0, months: {} };
     const y = byYear[year];
-    y.qty += tx.qty || 0; y.revenue += tx.total || 0; y.cost += tx.costTotal || 0; y.profit += tx.profit || 0;
+    y.qty += Number(tx.qty) || 0; y.revenue += Number(tx.total) || 0; y.cost += Number(tx.costTotal) || 0; y.profit += Number(tx.profit) || 0;
     if (!y.months[month]) y.months[month] = { qty: 0, revenue: 0, cost: 0, profit: 0 };
     const m = y.months[month];
-    m.qty += tx.qty || 0; m.revenue += tx.total || 0; m.cost += tx.costTotal || 0; m.profit += tx.profit || 0;
+    m.qty += Number(tx.qty) || 0; m.revenue += Number(tx.total) || 0; m.cost += Number(tx.costTotal) || 0; m.profit += Number(tx.profit) || 0;
   });
   const years = Object.keys(byYear).map(Number).sort((a, b) => b - a);
-  const totProfit  = sales.reduce((s, t) => s + (t.profit   || 0), 0);
-  const totRevenue = sales.reduce((s, t) => s + (t.total    || 0), 0);
-  const totQty     = sales.reduce((s, t) => s + (t.qty      || 0), 0);
+  const totProfit  = sales.reduce((s, t) => s + (Number(t.profit) || 0), 0);
+  const totRevenue = sales.reduce((s, t) => s + (Number(t.total) || 0), 0);
+  const totQty     = sales.reduce((s, t) => s + (Number(t.qty) || 0), 0);
   document.getElementById('annual-stats').innerHTML = `
     <div class="stat-card"><span class="stat-label">Лет</span><span class="stat-value">${years.length}</span></div>
     <div class="stat-card profit"><span class="stat-label">Прибыль</span><span class="stat-value">${fmt(totProfit)}</span></div>
@@ -2918,6 +2932,5 @@ async function doImport() {
   const uname = localStorage.getItem('inv_username');
   const headerUser = document.getElementById('header-user');
   if (headerUser) headerUser.textContent = uname || '';
-  migrateToLots();
   renderDashboard();
 })();
