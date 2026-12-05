@@ -101,6 +101,22 @@ tr.andrey-total-row td { background: #fef3c7; border-top: 2px solid #f59e0b; pad
 
 /* ========== FORM CARD ========== */
 .form-card { background: #fff; border-radius: 12px; padding: 24px 28px; box-shadow: 0 1px 6px rgba(0,0,0,0.08); margin-bottom: 24px; max-width: 560px; }
+#import-modal {
+  position: fixed; inset: 0; margin: auto; box-sizing: border-box;
+  width: min(600px, calc(100% - 24px)); max-width: none;
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+  padding: 0; border: 0; border-radius: 12px; overflow: hidden;
+  color: #0f172a; background: #fff; box-shadow: 0 20px 60px rgba(0,0,0,.3);
+}
+#import-modal[open] { display: flex; flex-direction: column; }
+#import-modal::backdrop { background: rgba(0,0,0,.5); }
+.import-modal-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; }
+.import-modal-body h3, .import-modal-body p { margin: 0 0 12px; }
+.import-modal-body p, .import-modal-body label { color: #475569; font-size: .88rem; }
+#import-modal #copy-cmd { overflow-x: auto; background: #1e293b; color: #7dd3fc; padding: 10px; border-radius: 8px; cursor: pointer; }
+#import-json { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; border: 1px solid #94a3b8; border-radius: 8px; padding: 8px; font-size: 16px; resize: vertical; }
+.import-modal-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid #e2e8f0; }
+.import-modal-actions button { min-height: 44px; margin: 0; }
 #product-session-expired:not([hidden]) { display: block; padding: 10px 12px; margin: 0 0 12px; border-radius: 6px; background: #fff7ed; color: #7c2d12; }
 #product-session-expired a { color: inherit; font-weight: 600; }
 

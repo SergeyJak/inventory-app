@@ -4,32 +4,32 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Учёт товаров</title>
-  <link rel="stylesheet" href="style.css?v=20261205-safe-inventory-write" />
+  <link rel="stylesheet" href="style.css?v=20261205-stock-dialog" />
 </head>
 <body class="app-routing-pending">
 
 <!-- IMPORT MODAL -->
-<div id="import-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;align-items:center;justify-content:center">
-  <div style="background:#fff;border-radius:12px;padding:28px;max-width:600px;width:90%;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.3)">
-    <h3 style="margin:0 0 12px">📥 Импорт данных из старой версии</h3>
-    <p style="color:#64748b;font-size:0.88rem;margin-bottom:16px">
+<dialog id="import-modal" aria-labelledby="import-title">
+  <div class="import-modal-body">
+    <h3 id="import-title">📥 Импорт данных из старой версии</h3>
+    <p>
       <strong>Шаг 1:</strong> Открой старый файл через <code>file://</code> в браузере<br>
       <strong>Шаг 2:</strong> Нажми F12 → Консоль (Console)<br>
       <strong>Шаг 3:</strong> Скопируй и выполни эту команду:
     </p>
-    <pre id="copy-cmd" style="background:#1e293b;color:#7dd3fc;padding:12px;border-radius:8px;font-size:0.82rem;overflow-x:auto;cursor:pointer" onclick="copyCmd()" title="Нажми чтобы скопировать">copy(JSON.stringify({p:JSON.parse(localStorage.inv_products||'[]'),t:JSON.parse(localStorage.inv_transactions||'[]'),a:JSON.parse(localStorage.inv_andrey_returns||'[]')}))</pre>
-    <p style="color:#64748b;font-size:0.88rem;margin:12px 0 6px"><strong>Шаг 4:</strong> Вставь скопированный результат сюда:</p>
-    <textarea id="import-json" rows="6" style="width:100%;border:1.5px solid #cbd5e1;border-radius:8px;padding:10px;font-size:0.83rem;font-family:monospace;box-sizing:border-box" placeholder='{"p":[...],"t":[...],"a":[]}'></textarea>
-    <div style="display:flex;gap:10px;margin-top:16px">
-      <button onclick="doImport()" class="btn-primary">✅ Импортировать</button>
-      <button onclick="document.getElementById('import-modal').style.display='none'" class="btn-secondary">Отмена</button>
-    </div>
+    <pre id="copy-cmd" onclick="copyCmd()" title="Нажми чтобы скопировать">copy(JSON.stringify({p:JSON.parse(localStorage.inv_products||'[]'),t:JSON.parse(localStorage.inv_transactions||'[]'),a:JSON.parse(localStorage.inv_andrey_returns||'[]')}))</pre>
+    <label for="import-json"><strong>Шаг 4:</strong> Вставь скопированный результат сюда:</label>
+    <textarea id="import-json" rows="5" placeholder='{"p":[...],"t":[...],"a":[]}'></textarea>
   </div>
-</div>
+  <div class="import-modal-actions">
+    <button type="button" onclick="doImport()" class="btn-primary">✅ Импортировать</button>
+    <button type="button" onclick="document.getElementById('import-modal').close()" class="btn-secondary">Отмена</button>
+  </div>
+</dialog>
 
 <div id="migrate-banner" style="display:none;background:#fefce8;border-bottom:2px solid #fde047;padding:12px 24px;align-items:center;gap:16px;flex-wrap:wrap">
   <span style="font-weight:600;">📦 Хотите перенести данные из старой версии (file://)?</span>
-  <button onclick="document.getElementById('import-modal').style.display='flex'" class="btn-primary" style="padding:7px 18px;font-size:0.88rem">📥 Импортировать</button>
+  <button onclick="migrateFromLocalStorage()" class="btn-primary" style="padding:7px 18px;font-size:0.88rem">📥 Импортировать</button>
   <button onclick="document.getElementById('migrate-banner').style.display='none'" class="btn-secondary" style="padding:7px 14px;font-size:0.88rem">✖ Не надо</button>
 </div>
 
@@ -482,6 +482,6 @@
 <div id="toast"></div>
 
 <script src="navigation.js"></script>
-<script src="app.js?v=20261205-safe-inventory-import"></script>
+<script src="app.js?v=20261205-stock-dialog"></script>
 </body>
 </html>

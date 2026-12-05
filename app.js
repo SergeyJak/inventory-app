@@ -219,6 +219,20 @@ function typeClass(type) {
   return map[type] || '';
 }
 
+function historicalStockNeedingReview(product) {
+  if (Object.hasOwn(product, 'lots')) return null;
+  const qty = Number(product.stock);
+  return Number.isFinite(qty) && qty > 0 && !Number.isSafeInteger(qty) ? qty : null;
+}
+
+function stockLabel(product, qty) {
+  const historicalQty = historicalStockNeedingReview(product);
+  if (!qty && historicalQty !== null) {
+    return 'Требует проверки (' + esc(historicalQty.toLocaleString('ru-RU', { maximumSignificantDigits: 17 })) + ' шт.)';
+  }
+  return qty + (qty > 0 && qty <= 3 ? ' ⚠️' : '') + (qty === 0 ? ' ❌ нет' : '');
+}
+
 function renderProductRows(p, colCount) {
   const lots     = lotsForProduct(p).filter(l => l.qty > 0);
   const stock    = getStock(p);
@@ -234,14 +248,7 @@ function renderProductRows(p, colCount) {
       : '';
     return '<td>' + fmt(p.sellPrice) + editButton + '</td>';
   }
-  function sTxt(qty) {
-    const historicalQty = Number(p.stock);
-    if (!qty && !Object.hasOwn(p, 'lots') && Number.isFinite(historicalQty) &&
-        historicalQty > 0 && !Number.isSafeInteger(historicalQty)) {
-      return 'Требует проверки (' + esc(historicalQty.toLocaleString('ru-RU', { maximumSignificantDigits: 17 })) + ' шт.)';
-    }
-    return qty + (qty > 0 && qty <= 3 ? ' ⚠️' : '') + (qty === 0 ? ' ❌ нет' : '');
-  }
+
 
   if (lots.length <= 1) {
     const buy     = lots.length === 1 ? lots[0].buyPrice : (p.refBuyPrice || null);
@@ -255,7 +262,7 @@ function renderProductRows(p, colCount) {
         + '<td>' + esc(p.color) + '</td>'
         + '<td>' + buyCell + '</td>'
         + sellPriceCell(false)
-        + '<td class="' + sClass(stock) + '">' + sTxt(stock) + '</td>'
+        + '<td class="' + sClass(stock) + '">' + stockLabel(p, stock) + '</td>'
         + '<td>' + fmt(stockVal) + '</td>'
         + '<td>' + margin + '</td>'
         + '</tr>';
@@ -265,7 +272,7 @@ function renderProductRows(p, colCount) {
         + '<td>' + esc(p.color) + '</td>'
         + '<td>' + buyCell + '</td>'
         + sellPriceCell(true)
-        + '<td class="' + sClass(stock) + '">' + sTxt(stock) + '</td>'
+        + '<td class="' + sClass(stock) + '">' + stockLabel(p, stock) + '</td>'
         + '<td>' + arrival + '</td>'
         + '<td>' + margin + '</td>'
         + '<td>' + (getRole() !== 'viewer'
@@ -289,7 +296,7 @@ function renderProductRows(p, colCount) {
         + tCells
         + '<td><span class="lot-tag">П' + (i + 1) + '</span> ' + fmt(l.buyPrice) + '</td>'
         + sellPriceCell(false)
-        + '<td class="' + sClass(l.qty) + '">' + sTxt(l.qty) + '</td>'
+        + '<td class="' + sClass(l.qty) + '">' + stockLabel(p, l.qty) + '</td>'
         + '<td>' + fmt(lVal) + '</td>'
         + '<td>' + marginBadge(l.buyPrice, p.sellPrice) + '</td>'
         + '</tr>';
@@ -307,7 +314,7 @@ function renderProductRows(p, colCount) {
         + tCells
         + '<td><span class="lot-tag">П' + (i + 1) + '</span> ' + fmt(l.buyPrice) + '</td>'
         + sellPriceCell(isFirst)
-        + '<td class="' + sClass(l.qty) + '">' + sTxt(l.qty) + '</td>'
+        + '<td class="' + sClass(l.qty) + '">' + stockLabel(p, l.qty) + '</td>'
         + '<td>' + lotDate + '</td>'
         + '<td>' + marginBadge(l.buyPrice, p.sellPrice) + '</td>'
         + '<td>' + productBtns + lotBtns + '</td>'
@@ -518,7 +525,7 @@ function renderDashboard() {
   const stockToggle = document.getElementById('stock-show-all');
   if (stockToggle) stockToggle.checked = showAllStockRows;
   const sorted = [...products]
-    .filter(p => showAllStockRows || getStock(p) > 0)
+    .filter(p => showAllStockRows || getStock(p) > 0 || historicalStockNeedingReview(p) !== null)
     .sort((a, b) => a.productType.localeCompare(b.productType) || a.color.localeCompare(b.color));
   if (!sorted.length) {
     tbody.innerHTML = '<tr class="empty-row"><td colspan="7">Нет товаров с остатком. Включите весь список, чтобы увидеть позиции без остатка.</td></tr>';
@@ -537,7 +544,7 @@ function renderDashboard() {
       <td>${esc(p.color)}</td>
       <td>${buyCell}</td>
       <td>${fmt(p.sellPrice)}</td>
-      <td class="${stock <= 3 ? 'tag-low-stock' : ''}">${stock}${stock > 0 && stock <= 3 ? ' ⚠️' : ''}${stock === 0 ? ' ❌ нет' : ''}</td>
+      <td class="${stock <= 3 ? 'tag-low-stock' : ''}">${stockLabel(p, stock)}</td>
       <td>${fmt(stockVal)}</td>
       <td>${margin}</td>
     </tr>`;
@@ -2875,7 +2882,7 @@ function copyCmd() {
   navigator.clipboard.writeText(cmd).then(() => showToast('Команда скопирована'));
 }
 async function migrateFromLocalStorage() {
-  document.getElementById('import-modal').style.display = 'flex';
+  document.getElementById('import-modal').showModal();
 }
 async function doImport() {
   const raw = document.getElementById('import-json').value.trim();
@@ -2891,7 +2898,7 @@ async function doImport() {
     ]);
     if (saved.some(ok => !ok)) throw new Error('Server rejected one or more datasets');
     _cache.products = products; _cache.transactions = transactions; _cache.andreyReturns = andreyReturns;
-    document.getElementById('import-modal').style.display = 'none';
+    document.getElementById('import-modal').close();
     document.getElementById('migrate-banner').style.display = 'none';
     renderProducts();
     renderDashboard();

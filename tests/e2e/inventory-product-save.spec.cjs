@@ -75,6 +75,10 @@ test('opening the stock view never rewrites an incompatible legacy row, and anot
   await page.goto('/index.html#/products');
   await expect(page.locator('body')).not.toHaveClass(/app-routing-pending/);
   await expect(page.locator('#products-tbody')).toContainText('Требует проверки (1,5 шт.)');
+  await page.evaluate(() => { location.hash = '#/dashboard'; });
+  const stock = page.locator('#stock-tbody');
+  await expect(stock).toBeVisible();
+  await expect(stock).toContainText('Требует проверки (1,5 шт.)');
   await page.evaluate(() => { location.hash = '#/sales'; });
   await page.locator('#sale-product').selectOption('selling');
   await page.evaluate(() => {
@@ -92,7 +96,8 @@ test('opening the stock view never rewrites an incompatible legacy row, and anot
   expect(movement.transactions[0].profit).toBe(50);
 });
 
-test('legacy import confirms the server writes and redraws the inventory without a second write', async ({ page }) => {
+test('legacy import confirms the server writes and redraws the inventory without a second write', async ({ page }, testInfo) => {
+  if (testInfo.project.name === 'mobile-chromium') await page.setViewportSize({ width: 320, height: 480 });
   await page.addInitScript(() => {
     localStorage.setItem('inv_token', 'e2e-admin');
     localStorage.setItem('inv_role', 'admin');
@@ -111,7 +116,12 @@ test('legacy import confirms the server writes and redraws the inventory without
   await expect(page.locator('body')).not.toHaveClass(/app-routing-pending/);
   await page.evaluate(() => migrateFromLocalStorage());
   await page.locator('#import-json').evaluate((input, value) => { input.value = value; }, JSON.stringify({ p: [old] }));
-  await page.locator('#import-modal .btn-primary').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const submit = dialog.getByRole('button', { name: /Импортировать/ });
+  await expect(submit).toBeInViewport();
+  if (testInfo.project.name === 'mobile-chromium') await submit.tap();
+  else await submit.click();
   await expect(page.locator('#toast')).toContainText('Импортировано: 1 товаров');
   await expect(page.locator('#products-tbody')).toContainText('Лайт 2');
   await expect(page.locator('#import-modal')).toBeHidden();
