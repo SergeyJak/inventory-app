@@ -50,6 +50,7 @@ const helperSource = [
   "const CRITICAL_DATA_KEYS = new Set(['products', 'transactions', 'andreyReturns', 'subAccounts', 'hostSubscriptions']);",
   server.match(/function canonicalValue\(value\) \{[\s\S]*?\n\}/)?.[0],
   server.match(/function datasetFingerprint\(rows\) \{[\s\S]*?\n\}/)?.[0],
+  server.match(/function validNonnegativeAmount\(value\) \{[\s\S]*?\n\}/)?.[0],
   server.match(/function validateCriticalDataset\(key, rows\) \{[\s\S]*?\n\}/)?.[0],
 ].join('\n');
 assert.ok(!helperSource.includes('undefined'), 'data-integrity helper functions must be extractable');
