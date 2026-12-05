@@ -72,8 +72,10 @@ test('opening the stock view never rewrites an incompatible legacy row, and anot
     movement = route.request().postDataJSON();
     return route.fulfill({ json: { ok: true, fingerprints: { products: 'new-products', transactions: 'new-sales' } } });
   });
-  await page.goto('/index.html#/sales');
+  await page.goto('/index.html#/products');
   await expect(page.locator('body')).not.toHaveClass(/app-routing-pending/);
+  await expect(page.locator('#products-tbody')).toContainText('Требует проверки (1,5 шт.)');
+  await page.evaluate(() => { location.hash = '#/sales'; });
   await page.locator('#sale-product').selectOption('selling');
   await page.evaluate(() => {
     for (const [id, value] of [['sale-qty', '1'], ['sale-date', '2026-12-05']]) {
@@ -88,4 +90,31 @@ test('opening the stock view never rewrites an incompatible legacy row, and anot
   expect(movement.products[0]).toEqual(historical);
   expect(movement.products[1].lots[0].qty).toBe(2);
   expect(movement.transactions[0].profit).toBe(50);
+});
+
+test('legacy import confirms the server writes and redraws the inventory without a second write', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('inv_token', 'e2e-admin');
+    localStorage.setItem('inv_role', 'admin');
+  });
+  const old = { id: 'legacy', productType: 'Лайт 2', color: 'Розовый', stock: 2, buyPrice: 40, sellPrice: 90 };
+  const writes = [];
+  await page.route('**/api/data', route => route.fulfill({ json: {
+    products: [],
+    _meta: { fingerprints: { products: 'products-version', transactions: 'tx-version', andreyReturns: 'returns-version' } },
+  } }));
+  await page.route('**/api/save', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, fingerprint: 'new-version' } });
+  });
+  await page.goto('/index.html#/products');
+  await expect(page.locator('body')).not.toHaveClass(/app-routing-pending/);
+  await page.evaluate(() => migrateFromLocalStorage());
+  await page.locator('#import-json').evaluate((input, value) => { input.value = value; }, JSON.stringify({ p: [old] }));
+  await page.locator('#import-modal .btn-primary').click();
+  await expect(page.locator('#toast')).toContainText('Импортировано: 1 товаров');
+  await expect(page.locator('#products-tbody')).toContainText('Лайт 2');
+  await expect(page.locator('#import-modal')).toBeHidden();
+  expect(writes.map(item => item.key).sort()).toEqual(['andreyReturns', 'products', 'transactions']);
+  expect(writes.find(item => item.key === 'products').data).toEqual([old]);
 });

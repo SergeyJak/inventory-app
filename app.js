@@ -235,6 +235,11 @@ function renderProductRows(p, colCount) {
     return '<td>' + fmt(p.sellPrice) + editButton + '</td>';
   }
   function sTxt(qty) {
+    const historicalQty = Number(p.stock);
+    if (!qty && !Object.hasOwn(p, 'lots') && Number.isFinite(historicalQty) &&
+        historicalQty > 0 && !Number.isSafeInteger(historicalQty)) {
+      return 'Требует проверки (' + esc(historicalQty.toLocaleString('ru-RU', { maximumSignificantDigits: 17 })) + ' шт.)';
+    }
     return qty + (qty > 0 && qty <= 3 ? ' ⚠️' : '') + (qty === 0 ? ' ❌ нет' : '');
   }
 
@@ -2888,7 +2893,8 @@ async function doImport() {
     _cache.products = products; _cache.transactions = transactions; _cache.andreyReturns = andreyReturns;
     document.getElementById('import-modal').style.display = 'none';
     document.getElementById('migrate-banner').style.display = 'none';
-    migrateToLots(); renderDashboard();
+    renderProducts();
+    renderDashboard();
     showToast(`Импортировано: ${products.length} товаров, ${transactions.length} операций`);
   } catch (e) { showToast('Ошибка сохранения: ' + e.message, 'error'); }
 }
