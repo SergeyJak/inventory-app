@@ -18,9 +18,3 @@ jobs:
           node-version: '20.19.0'
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
-      - name: Generate candidate lockfile for review
-        if: failure() && github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          npm audit fix --package-lock-only --ignore-scripts --audit-level=high || true
-          node -e 'const fs=require("fs"); for (const p of ["package.json","package-lock.json"]) { const s=fs.readFileSync(p,"utf8"); for(let i=0;i<s.length;i+=3000) console.log("CANDIDATE "+p+" "+i+" "+JSON.stringify(s.slice(i,i+3000))); }'
