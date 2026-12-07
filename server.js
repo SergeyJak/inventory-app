@@ -11,6 +11,7 @@ const { MongoClient, ObjectId } = require('mongodb');
 const { createMailService } = require('./mail-service');
 const knowledgeBase = require('./knowledge-base');
 const productPages = require('./product-pages');
+const { registerReviews } = require('./reviews');
 
 const app      = express();
 app.set('trust proxy', 1);
@@ -1525,6 +1526,8 @@ const ALLOWED_ORIGINS = new Set([
 
 const INVENTORY_PUBLIC_FILES = new Map([
   ['/', 'index.html'],
+  ['/reviews', 'reviews-admin.html'],
+  ['/reviews-admin.js', 'reviews-admin.js'],
   ['/index.html', 'index.html'],
   ['/login.html', 'login.html'],
   ['/reports', 'reports.html'],
@@ -1891,7 +1894,7 @@ app.get('/:locale/help/:articleSlug', (req, res, next) => {
   res.type('html').send(knowledgeBase.renderArticlePage(req, article));
 });
 
-app.get(['/catalog.css', '/catalog.js', '/catalog-motion.css', '/catalog-motion.js', '/product-finder.css', '/product-finder.js', '/assistant-engine.js', '/assistant-handoff.js', '/assistant-engine-core.js', '/assistant-audit-fixes.js', '/i18n.js', '/faq.json', '/site.webmanifest', '/robots.txt', '/404.html', '/favicon.ico'], (req, res, next) => {
+app.get(['/reviews-public.js', '/catalog.css', '/catalog.js', '/catalog-motion.css', '/catalog-motion.js', '/product-finder.css', '/product-finder.js', '/assistant-engine.js', '/assistant-handoff.js', '/assistant-engine-core.js', '/assistant-audit-fixes.js', '/i18n.js', '/faq.json', '/site.webmanifest', '/robots.txt', '/404.html', '/favicon.ico'], (req, res, next) => {
   if (isCatalogHost(req) || isLocalHost(req)) {
     return res.sendFile(path.join(__dirname, req.path.slice(1)));
   }
@@ -2025,7 +2028,8 @@ app.use((req, res, next) => {
 });
 
 app.use((req, res, next) => {
-  const publicCatalogApi = req.path === '/api/public/products'
+  const publicCatalogApi = req.path === '/api/public/reviews'
+    || req.path === '/api/public/products'
     || req.path === '/api/public/analytics/event'
     || req.path === '/api/public/assistant-question'
     || req.path.startsWith('/api/public/assistant-question/')
@@ -2069,6 +2073,12 @@ function requireAdmin(req, res, next) {
   }
   next();
 }
+
+registerReviews(app, {
+  collection: () => db?.collection('customerReviews' + (!isProductionRailwayEnvironment() && previewCollectionSuffix() ? '__' + previewCollectionSuffix() : '')),
+  requireInventoryHost, requireAuth, requireAdmin,
+  rateAllowed: req => assistantRateAllowed(req, 'customer-review', 5),
+});
 
 mail = createMailService({
   express,
