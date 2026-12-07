@@ -30,8 +30,8 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2" />
   <link rel="manifest" href="/site.webmanifest" />
   <link rel="preload" href="__CATALOG_PRELOAD_HREF__" as="image" fetchpriority="high" />
-  <link rel="preload" href="/catalog.css?v=20261207-review-fixes" as="style" />
-  <link rel="stylesheet" href="/catalog.css?v=20261207-review-fixes" />
+  <link rel="preload" href="/catalog.css?v=20261207-review-link" as="style" />
+  <link rel="stylesheet" href="/catalog.css?v=20261207-review-link" />
   <link rel="stylesheet" href="/catalog-motion.css?v=20261121-pause" />
   <link rel="stylesheet" href="/product-finder.css?v=20261120-stock-finder" />
   <meta name="google-site-verification" content="yqezND1j6y1EqMi6j6Dd_-gA88eYzgNFxA4wTfLZVJU" />
@@ -430,7 +430,10 @@
           <p class="line" id="model-stock" __CATALOG_STOCK_HIDDEN__>__CATALOG_INITIAL_STOCK__</p>
           <div class="buy">
             <div class="price" id="model-price">__CATALOG_INITIAL_PRICE__</div>
-            <button class="cta" id="contact-cta" type="button" data-i18n="common.contact">Связаться</button>
+            <div class="buy-actions">
+              <button class="cta" id="contact-cta" type="button" data-i18n="common.contact">Связаться</button>
+              <a class="review-shortcut" id="review-shortcut" href="#customer-reviews" aria-controls="review-form"><span aria-hidden="true">☆</span><span data-i18n="reviews.open">Оставить отзыв</span></a>
+            </div>
           </div>
           <div class="purchase-strip" id="catalog-purchase-strip" hidden>
             <strong class="purchase-strip__price"><span data-i18n="purchaseStrip.from">Колонки с Алисой от</span> <span id="catalog-purchase-price">__CATALOG_PURCHASE_PRICE__</span></strong>
@@ -701,9 +704,9 @@
         </article>
       </div>
     </section>
-    <section class="customer-reviews" id="customer-reviews" aria-labelledby="reviews-title">
+    <section class="customer-reviews" id="customer-reviews" tabindex="-1" aria-labelledby="reviews-title">
       <div class="review-heading"><div><h2 id="reviews-title" data-i18n="reviews.title">Отзывы покупателей</h2><p id="review-summary"></p></div><button id="review-open" data-i18n="reviews.open" type="button" aria-controls="review-form" aria-expanded="false">Оставить отзыв</button></div>
-      <form id="review-form" hidden>
+      <form id="review-form" aria-labelledby="reviews-title" tabindex="-1" hidden>
         <label><span id="review-name-label" data-i18n="reviews.name">Ваше имя</span><input id="review-name" name="name" required minlength="2" maxlength="60" autocomplete="given-name"></label>
         <label><span id="review-rating-label" data-i18n="reviews.rating">Оценка</span><select name="rating" required><option value="" selected disabled>★ 1–5</option><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select></label>
         <label><span id="review-text-label" data-i18n="reviews.text">Ваш отзыв</span><textarea name="text" required minlength="10" maxlength="1500" rows="4"></textarea></label>
@@ -759,6 +762,6 @@
   <script src="/catalog.js?v=20261205-feedback-token"></script>
   <script src="/product-finder.js?v=20261120-finder-ranking"></script>
   <script src="/catalog-motion.js?v=20261121-scene-selection"></script>
-  <script src="/reviews-public.js?v=20261207-review-fixes"></script>
+  <script src="/reviews-public.js?v=20261207-review-link"></script>
 </body>
 </html>

@@ -82,6 +82,14 @@ async function run() {
     assert.ok(html.includes('<h2 id="reviews-title" data-i18n="reviews.title">'+title+'</h2>'));
     assert.ok(html.includes('aria-expanded="false">'+action+'</button>'));
   }
+  for (const [pathname, locale] of [['/review','ru'],['/ru/review','ru'],['/en/review','en']]) {
+    const reviewLink = await request(pathname, {redirect:'manual', headers:{'x-forwarded-host':'heysmart.lv'}});
+    assert.equal(reviewLink.status,302);
+    assert.equal(reviewLink.headers.get('location'),'/'+locale+'#customer-reviews');
+    assert.equal(reviewLink.headers.get('cache-control'),'no-store');
+  }
+  const inventoryReviewLink = await request('/review', {redirect:'manual', headers:{'x-forwarded-host':'inv-app.up.railway.app'}});
+  assert.equal(inventoryReviewLink.status,404);
   assert.equal((await request('/api/admin/reviews')).status,401);
   assert.equal((await request('/api/admin/reviews',{token:viewerToken})).status,403);
 
