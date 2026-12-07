@@ -26,6 +26,10 @@ async function run() {
     assert.equal(parsePreviewName(name), null, 'must never approve ' + name);
   }
 
+  const reviewsPlan = buildPlan(['customerReviews', 'customerReviews__inventory-app-pr-95', 'customerReviews__pr-94'], [95]);
+  assert.deepEqual(reviewsPlan.protectedNames, ['customerReviews__inventory-app-pr-95']);
+  assert.deepEqual(reviewsPlan.candidates, ['customerReviews__pr-94']);
+  assert.equal(reviewsPlan.workingCollectionCount, 1);
   const input = [
     'products', 'financeInvoices', 'assistantQuestions', 'mail_messages',
     'products__inventory-app-pr-74', 'financeIncome__pr-74',

@@ -12,6 +12,7 @@ const { createMailService } = require('./mail-service');
 const knowledgeBase = require('./knowledge-base');
 const productPages = require('./product-pages');
 const { registerReviews } = require('./reviews');
+const CATALOG_BROWSER_TEXT = require('./i18n');
 
 const app      = express();
 app.set('trust proxy', 1);
@@ -1188,7 +1189,8 @@ function escapeJsonForHtml(value) {
 }
 
 function catalogTranslation(locale, path) {
-  return path.split('.').reduce((value, key) => value?.[key], CATALOG_SSR_TEXT[locale]) || '';
+  const source = path.startsWith('reviews.') ? CATALOG_BROWSER_TEXT : CATALOG_SSR_TEXT;
+  return path.split('.').reduce((value, key) => value?.[key], source[locale]) || '';
 }
 
 function escapeHtml(value) {

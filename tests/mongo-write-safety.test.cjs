@@ -109,3 +109,19 @@ test('an insertion error in the last restored collection leaves all selected Mon
     assert.equal(await coll('dataSnapshots').countDocuments({}), 0);
   } finally { await db.command({ collMod: name('transactions'), validator: {} }); }
 });
+
+test('concurrent review retries and moderation decisions are atomic in preview MongoDB', async () => {
+  const review = {name:'Preview tester',text:'Synthetic review for database regression.',rating:5,locale:'en',submissionId:crypto.randomUUID()};
+  const sent = await Promise.all([post('/api/public/reviews',review),post('/api/public/reviews',review)]);
+  assert.deepEqual(sent.map(r=>r.status),[201,201]);
+  const rows = await coll('customerReviews').find({name:review.name}).toArray();
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].status,'pending');
+  assert.equal(await db.collection('customerReviews').countDocuments({name:review.name}),0);
+  const published = await (await server.request('/api/public/reviews')).json();
+  assert.equal(published.count,0);
+  const decide = action => post('/api/admin/reviews/'+rows[0].id,{action,version:rows[0].version});
+  const decisions = await Promise.all([decide('publish'),decide('hide')]);
+  assert.deepEqual(decisions.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await coll('customerReviews').findOne({id:rows[0].id})).version,2);
+});

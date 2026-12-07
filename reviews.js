@@ -1,5 +1,16 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PAGE_SIZE = 12;
+const publicFields = { _id: 0, id: 1, name: 1, text: 1, rating: 1, locale: 1, createdAt: 1, reply: 1 };
+
+function readCursor(raw) {
+  if (typeof raw !== 'string' || raw.length !== 61) return null;
+  const [createdAt, id] = [raw.slice(0, 24), raw.slice(25)];
+  const date = new Date(createdAt);
+  return raw[24] === '~' && UUID.test(id) && Number.isFinite(date.getTime()) && date.toISOString() === createdAt
+    ? { createdAt, id } : null;
+}
 
 function normalizeReview(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
@@ -25,20 +36,39 @@ function registerReviews(app, { collection, requireInventoryHost, requireAuth, r
     }
   };
   app.get('/api/public/reviews', route(async (req, res, col) => {
-    const page = Math.min(1000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
-    const filter = { status: 'published' };
-    const [reviews, stats] = await Promise.all([
-      col.find(filter, { projection: { _id: 0, name: 1, text: 1, rating: 1, locale: 1, createdAt: 1, reply: 1 } }).sort({ createdAt: -1, _id: -1 }).skip((page-1)*12).limit(12).toArray(),
-      col.aggregate([{ $match: filter }, { $group: { _id: null, count: { $sum: 1 }, average: { $avg: '$rating' } } }]).toArray()
+    const cursor = req.query.cursor === undefined ? null : readCursor(req.query.cursor);
+    if (req.query.cursor !== undefined && !cursor) return res.status(400).json({ error: 'Invalid cursor' });
+    const published = { status: 'published' };
+    const filter = cursor ? { ...published, $or: [
+      { createdAt: { $lt: cursor.createdAt } },
+      { createdAt: cursor.createdAt, id: { $lt: cursor.id } }
+    ] } : published;
+    const [rows, stats] = await Promise.all([
+      col.find(filter, { projection: publicFields }).sort({ createdAt: -1, id: -1 }).limit(PAGE_SIZE + 1).toArray(),
+      col.aggregate([{ $match: published }, { $group: { _id: null, count: { $sum: 1 }, average: { $avg: '$rating' } } }]).toArray()
     ]);
-    res.json({ reviews, count: stats[0]?.count || 0, average: stats[0]?.average || 0, page });
+    const reviews = rows.slice(0, PAGE_SIZE);
+    const last = reviews[reviews.length - 1];
+    const nextCursor = rows.length > PAGE_SIZE ? last.createdAt + '~' + last.id : null;
+    res.json({ reviews: reviews.map(({ id, ...review }) => review), count: stats[0]?.count || 0, average: stats[0]?.average || 0, nextCursor });
   }));
   app.post('/api/public/reviews', route(async (req, res, col) => {
     if (!req.is('application/json')) return res.status(415).json({ error: 'JSON required' });
     if (!rateAllowed(req)) return res.status(429).json({ error: 'Try again later' });
     const data = normalizeReview(req.body);
-    if (!data || req.body.website) return res.status(400).json({ error: 'Invalid review' });
-    await col.insertOne({ ...data, id: randomUUID(), status: 'pending', createdAt: new Date().toISOString(), reply: '' });
+    const key = req.body?.submissionId;
+    if (!data || req.body.website || typeof key !== 'string' || !UUID.test(key)) return res.status(400).json({ error: 'Invalid review' });
+    // The built-in unique _id index makes concurrent retries atomic without a migration.
+    const _id = 'submission:' + key;
+    try {
+      await col.insertOne({ ...data, _id, id: randomUUID(), status: 'pending', version: 1, createdAt: new Date().toISOString(), reply: '' });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const saved = await col.findOne({ _id }, { projection: { _id: 0, name: 1, text: 1, rating: 1, locale: 1 } });
+      if (!saved || Object.keys(data).some(field => saved[field] !== data[field])) {
+        return res.status(409).json({ error: 'Submission already used' });
+      }
+    }
     res.status(201).json({ status: 'pending' });
   }));
   app.get('/api/admin/reviews', ...admin, route(async (req, res, col) => {
@@ -53,22 +83,23 @@ function registerReviews(app, { collection, requireInventoryHost, requireAuth, r
     res.json({ reviews, count, page });
   }));
   app.post('/api/admin/reviews/:id', ...admin, route(async (req, res, col) => {
-    const { action, reply } = req.body || {};
+    const { action, reply, version } = req.body || {};
     const id = req.params.id;
-    if (!/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: 'Invalid ID' });
-    let result;
+    if (!UUID.test(id)) return res.status(400).json({ error: 'Invalid ID' });
+    if (!Number.isSafeInteger(version) || version < 0) return res.status(400).json({ error: 'Invalid review version' });
+    const filter = { id, version: version === 0 ? { $exists: false } : version };
+    let matched;
     if (action === 'delete') {
-      result = await col.deleteOne({ id });
-      if (!result.deletedCount) return res.status(404).json({ error: 'Not found' });
+      matched = (await col.deleteOne(filter)).deletedCount;
     } else {
       const fields = { updatedAt: new Date().toISOString() };
       if (action === 'publish') fields.status = 'published';
       else if (action === 'hide') fields.status = 'hidden';
       else if (action === 'reply' && typeof reply === 'string' && reply.length <= 1500) fields.reply = reply.trim();
       else return res.status(400).json({ error: 'Invalid action' });
-      result = await col.updateOne({ id }, { $set: fields });
-      if (!result.matchedCount) return res.status(404).json({ error: 'Not found' });
+      matched = (await col.updateOne(filter, { $set: fields, $inc: { version: 1 } })).matchedCount;
     }
+    if (!matched) return res.status(409).json({ error: 'Review changed or was deleted' });
     res.json({ ok: true });
   }));
 }

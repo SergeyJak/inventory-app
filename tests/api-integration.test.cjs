@@ -72,6 +72,19 @@ async function run() {
   server.stderr.on('data', chunk => process.stderr.write(`[api-test server] ${chunk}`));
   await waitForServer(server);
 
+  for (const [locale, title, action] of [
+    ['en', 'Customer reviews', 'Write a review'],
+    ['ru', 'Отзывы покупателей', 'Оставить отзыв'],
+  ]) {
+    const catalog = await request('/'+locale);
+    assert.equal(catalog.status,200);
+    const html = await catalog.text();
+    assert.ok(html.includes('<h2 id="reviews-title" data-i18n="reviews.title">'+title+'</h2>'));
+    assert.ok(html.includes('aria-expanded="false">'+action+'</button>'));
+  }
+  assert.equal((await request('/api/admin/reviews')).status,401);
+  assert.equal((await request('/api/admin/reviews',{token:viewerToken})).status,403);
+
   let response = await request('/api/data');
   assert.equal(response.status, 401, 'anonymous inventory read must be rejected');
 

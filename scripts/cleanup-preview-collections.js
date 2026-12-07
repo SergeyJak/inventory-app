@@ -12,7 +12,7 @@ const CONFIRMATION = 'DELETE_STALE_PREVIEWS';
 const MAX_DELETIONS = 600;
 const PR_API = 'https://api.github.com/repos/SergeyJak/inventory-app/pulls?state=open&per_page=100';
 const ALLOWED_PREVIEW_BASES = new Set([
-  'andreyReturns', 'dataSnapshots', 'dataWriteLocks', 'financeAudit',
+  'andreyReturns', 'customerReviews', 'dataSnapshots', 'dataWriteLocks', 'financeAudit',
   'financeExpenses', 'financeIncome', 'financeInvoiceCounters',
   'financeInvoices', 'hostSubscriptions', 'products', 'subAccounts',
   'transactions',
