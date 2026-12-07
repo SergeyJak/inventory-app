@@ -1,5 +1,21 @@
-window.catalogTranslations = {
+const catalogTranslations = {
   ru: {
+    reviews: {
+      title: 'Отзывы покупателей',
+      open: 'Оставить отзыв',
+      name: 'Ваше имя',
+      rating: 'Оценка',
+      text: 'Ваш отзыв',
+      submit: 'Отправить',
+      success: 'Спасибо! Отзыв появится после модерации.',
+      empty: 'Пока нет опубликованных отзывов.',
+      reply: 'Ответ HeySmart',
+      submitError: 'Не удалось отправить отзыв. Попробуйте ещё раз.',
+      listError: 'Не удалось загрузить отзывы.',
+      retry: 'Повторить загрузку',
+      more: 'Ещё отзывы',
+      policy: 'Отзывы проходят модерацию. Не указывайте личные данные.',
+    },
     purchaseStrip: { from: 'Колонки с Алисой от', pickup: 'Самовывоз в Риге', delivery: 'Доставка по Латвии' },
     meta: {
       title: 'Купить колонку Алиса в Риге и Латвии | HeySmart',
@@ -288,6 +304,22 @@ window.catalogTranslations = {
     },
   },
   lv: {
+    reviews: {
+      title: 'Klientu atsauksmes',
+      open: 'Rakstīt atsauksmi',
+      name: 'Jūsu vārds',
+      rating: 'Vērtējums',
+      text: 'Jūsu atsauksme',
+      submit: 'Nosūtīt',
+      success: 'Paldies! Atsauksme gaida apstiprinājumu.',
+      empty: 'Vēl nav publicētu atsauksmju.',
+      reply: 'HeySmart atbilde',
+      submitError: 'Neizdevās nosūtīt atsauksmi. Mēģiniet vēlreiz.',
+      listError: 'Neizdevās ielādēt atsauksmes.',
+      retry: 'Ielādēt vēlreiz',
+      more: 'Vairāk atsauksmju',
+      policy: 'Atsauksmes tiek moderētas. Nenorādiet personas datus.',
+    },
     purchaseStrip: { from: 'Viedie skaļruņi ar Alisi no', pickup: 'Saņemšana Rīgā', delivery: 'Piegāde visā Latvijā' },
     meta: {
       title: 'Viedie skaļruņi ar Alisi Rīgā un Latvijā | HeySmart',
@@ -527,6 +559,22 @@ window.catalogTranslations = {
     },
   },
   en: {
+    reviews: {
+      title: 'Customer reviews',
+      open: 'Write a review',
+      name: 'Your name',
+      rating: 'Rating',
+      text: 'Your review',
+      submit: 'Submit',
+      success: 'Thank you! Your review is awaiting moderation.',
+      empty: 'No published reviews yet.',
+      reply: 'HeySmart reply',
+      submitError: 'Could not submit your review. Please try again.',
+      listError: 'Could not load reviews.',
+      retry: 'Retry loading',
+      more: 'More reviews',
+      policy: 'Reviews are moderated. Do not include personal data.',
+    },
     purchaseStrip: { from: 'Smart speakers with Alice from', pickup: 'Pickup in Riga', delivery: 'Delivery across Latvia' },
     meta: {
       title: 'Buy Yandex smart speakers with Alice in Riga, Latvia | HeySmart',
@@ -767,3 +815,5 @@ window.catalogTranslations = {
   },
 };
 
+if (typeof window !== 'undefined') window.catalogTranslations = catalogTranslations;
+if (typeof module !== 'undefined' && module.exports) module.exports = catalogTranslations;

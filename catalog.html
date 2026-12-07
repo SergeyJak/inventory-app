@@ -30,8 +30,8 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2" />
   <link rel="manifest" href="/site.webmanifest" />
   <link rel="preload" href="__CATALOG_PRELOAD_HREF__" as="image" fetchpriority="high" />
-  <link rel="preload" href="/catalog.css?v=20261204-purchase-strip-2" as="style" />
-  <link rel="stylesheet" href="/catalog.css?v=20261204-purchase-strip-2" />
+  <link rel="preload" href="/catalog.css?v=20261207-review-fixes" as="style" />
+  <link rel="stylesheet" href="/catalog.css?v=20261207-review-fixes" />
   <link rel="stylesheet" href="/catalog-motion.css?v=20261121-pause" />
   <link rel="stylesheet" href="/product-finder.css?v=20261120-stock-finder" />
   <meta name="google-site-verification" content="yqezND1j6y1EqMi6j6Dd_-gA88eYzgNFxA4wTfLZVJU" />
@@ -701,6 +701,20 @@
         </article>
       </div>
     </section>
+    <section class="customer-reviews" id="customer-reviews" aria-labelledby="reviews-title">
+      <div class="review-heading"><div><h2 id="reviews-title" data-i18n="reviews.title">Отзывы покупателей</h2><p id="review-summary"></p></div><button id="review-open" data-i18n="reviews.open" type="button" aria-controls="review-form" aria-expanded="false">Оставить отзыв</button></div>
+      <form id="review-form" hidden>
+        <label><span id="review-name-label" data-i18n="reviews.name">Ваше имя</span><input id="review-name" name="name" required minlength="2" maxlength="60" autocomplete="given-name"></label>
+        <label><span id="review-rating-label" data-i18n="reviews.rating">Оценка</span><select name="rating" required><option value="" selected disabled>★ 1–5</option><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select></label>
+        <label><span id="review-text-label" data-i18n="reviews.text">Ваш отзыв</span><textarea name="text" required minlength="10" maxlength="1500" rows="4"></textarea></label>
+        <div hidden><input name="website" tabindex="-1" autocomplete="off"></div>
+        <p id="review-policy" data-i18n="reviews.policy">Отзывы проходят модерацию. Не указывайте личные данные.</p>
+        <button id="review-submit" data-i18n="reviews.submit" type="submit">Отправить</button>
+      </form>
+      <p id="review-message" role="status" aria-live="polite"></p>
+      <p id="review-list-message" role="status" aria-live="polite"></p>
+      <div id="review-list" class="review-list"></div><button type="button" id="review-more" data-i18n="reviews.more" hidden>Ещё отзывы</button>
+    </section>
   </main>
 
   <div class="overlay" id="overlay" hidden></div>
@@ -733,7 +747,7 @@
     </div>
   </aside>
 
-  <script src="/i18n.js?v=20261205-feedback-token"></script>
+  <script src="/i18n.js?v=20261207-review-fixes"></script>
   <script src="/assistant-handoff.js?v=20261119-runtime10"></script>
   <script src="/assistant-engine-core.js?v=20261119-runtime10"></script>
   <script src="/assistant-audit-fixes.js?v=20261119-runtime10"></script>
@@ -745,5 +759,6 @@
   <script src="/catalog.js?v=20261205-feedback-token"></script>
   <script src="/product-finder.js?v=20261120-finder-ranking"></script>
   <script src="/catalog-motion.js?v=20261121-scene-selection"></script>
+  <script src="/reviews-public.js?v=20261207-review-fixes"></script>
 </body>
 </html>
