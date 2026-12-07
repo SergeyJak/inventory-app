@@ -41,6 +41,7 @@ const adminOnly = [
   'mail-accounts',
   'visitor-activity',
   'assistant-questions',
+  'reviews',
   'backups',
 ];
 
