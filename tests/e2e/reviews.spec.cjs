@@ -78,3 +78,28 @@ test('quick filter switches ignore stale rows and stale moderation refreshes the
   await expect(page.getByText('Нет отзывов.')).toBeVisible();
   expect(post).toEqual({action:'publish',version:6});
 });
+
+test('the shortcut beside Contact opens the existing review form on short screens',async({page},info)=>{
+  if(info.project.name==='mobile-chromium')await page.setViewportSize({width:320,height:640});
+  await page.route('**/api/public/reviews*',r=>r.fulfill({json:{count:0,average:0,reviews:[],nextCursor:null}}));
+  await page.goto('/en',{waitUntil:'domcontentloaded'});
+  const shortcut=page.locator('#review-shortcut'), contact=page.locator('#contact-cta');
+  const form=page.locator('#review-form'), name=page.getByLabel('Your name',{exact:true});
+  await expect(shortcut).toHaveText(/Write a review/);
+  await expect(shortcut).toBeInViewport({ratio:0.9});
+  const a=await shortcut.boundingBox(),b=await contact.boundingBox();
+  expect(a&&b&&Math.abs(a.y-b.y)<3).toBeTruthy();
+  expect(a.x+a.width).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));
+  await expect(form).toBeHidden();
+  await shortcut.focus();
+  await page.keyboard.press('Enter');
+  await expect(form).toBeVisible();
+  await expect(form).toBeFocused();
+  await expect(name).toBeInViewport();
+  await expect(page.locator('#review-open')).toHaveAttribute('aria-expanded','true');
+  await page.locator('#review-open').click();
+  await expect(form).toBeHidden();
+  await shortcut.click();
+  await expect(form).toBeVisible();
+  await expect(name).toBeInViewport();
+});

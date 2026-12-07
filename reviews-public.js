@@ -42,7 +42,23 @@
     }catch{listFailed=true;}
     finally{loading=false;more.disabled=false;render();}
   }
-  open.addEventListener('click',()=>{form.hidden=!form.hidden;open.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden)$('review-name').focus();});
+  const shortcut = $('review-shortcut');
+  function setFormOpen(expanded) {
+    form.hidden = !expanded;
+    open.setAttribute('aria-expanded', String(expanded));
+  }
+  open.addEventListener('click', () => {
+    const expanded = form.hidden;
+    setFormOpen(expanded);
+    if (expanded) $('review-name').focus();
+  });
+  shortcut?.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    setFormOpen(true);
+    form.focus({ preventScroll: true });
+    section.scrollIntoView({ behavior: 'instant', block: 'start' });
+  });
   more.addEventListener('click',()=>load(nextCursor));
   form.addEventListener('submit',async e=>{
     e.preventDefault();const button=$('review-submit');if(button.disabled)return;button.disabled=true;formNotice=null;render();
@@ -55,7 +71,7 @@
       }
       const res=await fetch('/api/public/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:submission.body});
       if(!res.ok)throw Error();
-      submission=null;form.reset();form.hidden=true;open.setAttribute('aria-expanded','false');open.focus();formNotice='success';
+      submission=null;form.reset();setFormOpen(false);open.focus();formNotice='success';
     }catch{formNotice='submitError';}
     finally{button.disabled=false;render();}
   });

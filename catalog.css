@@ -267,6 +267,50 @@ p {
   margin-top: 34px;
 }
 
+.buy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.review-shortcut {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid #827a91;
+  border-radius: 999px;
+  background: #fff;
+  color: #28223b;
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 1.15;
+  text-decoration: none;
+}
+
+.review-shortcut:hover {
+  background: #f3effa;
+}
+
+.review-shortcut:focus-visible {
+  outline: 2px solid #572b86;
+  outline-offset: 3px;
+}
+
+.review-shortcut [aria-hidden] {
+  flex: none;
+  color: #65518d;
+  font-size: 18px;
+}
+
+#customer-reviews {
+  scroll-margin-top: 16px;
+}
+
 .purchase-strip:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
