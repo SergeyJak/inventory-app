@@ -52,13 +52,20 @@
     setFormOpen(expanded);
     if (expanded) $('review-name').focus();
   });
-  shortcut?.addEventListener('click', event => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
+  function openFromShortcut() {
     setFormOpen(true);
     form.focus({ preventScroll: true });
     section.scrollIntoView({ behavior: 'instant', block: 'start' });
+  }
+  function openFromHash() {
+    if (location.hash === '#' + section.id) openFromShortcut();
+  }
+  shortcut?.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openFromShortcut();
   });
+  window.addEventListener('hashchange', openFromHash);
   more.addEventListener('click',()=>load(nextCursor));
   form.addEventListener('submit',async e=>{
     e.preventDefault();const button=$('review-submit');if(button.disabled)return;button.disabled=true;formNotice=null;render();
@@ -76,5 +83,23 @@
     finally{button.disabled=false;render();}
   });
   new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
-  render();load();
+  render();
+  requestAnimationFrame(openFromHash);
+  if (location.hash === '#' + section.id) {
+    // The catalog can reflow above the form when images or live products arrive.
+    // Once the visitor interacts, do not move their reading position.
+    let landing = true;
+    const stopLanding = () => { landing = false; };
+    for (const event of ['pointerdown','wheel','touchstart','keydown']) {
+      window.addEventListener(event,stopLanding,{once:true,passive:true});
+    }
+    const alignLanding = () => requestAnimationFrame(() => {
+      if (landing && !form.hidden && location.hash === '#' + section.id) {
+        section.scrollIntoView({ behavior:'instant', block:'start' });
+      }
+    });
+    window.addEventListener('load',alignLanding,{once:true});
+    window.addEventListener('heysmart:catalog-products',alignLanding,{once:true});
+  }
+  load();
 })();

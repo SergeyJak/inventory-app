@@ -307,6 +307,10 @@ p {
   font-size: 18px;
 }
 
+html:has(#customer-reviews:target) {
+  scroll-behavior: auto;
+}
+
 #customer-reviews {
   scroll-margin-top: 16px;
 }

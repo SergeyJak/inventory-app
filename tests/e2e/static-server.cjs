@@ -72,6 +72,11 @@ const server = http.createServer((req, res) => {
     return send(res, 200, JSON.stringify({ id: 'e2e-question' }), 'application/json; charset=utf-8');
   }
 
+  if (['/review','/ru/review','/en/review'].includes(url.pathname)) {
+    res.writeHead(302,{Location:(url.pathname.startsWith('/en/')?'/en':'/ru')+'#customer-reviews','Cache-Control':'no-store'});
+    return res.end();
+  }
+
   if (url.pathname === '/' || url.pathname === '/ru' || url.pathname === '/lv' || url.pathname === '/en' || url.pathname === '/catalog.html') {
     return send(res, 200, renderCatalogHtml(url.pathname === '/en' ? 'en' : 'ru'), 'text/html; charset=utf-8');
   }

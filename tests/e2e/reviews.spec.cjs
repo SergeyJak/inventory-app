@@ -103,3 +103,19 @@ test('the shortcut beside Contact opens the existing review form on short screen
   await expect(form).toBeVisible();
   await expect(name).toBeInViewport();
 });
+
+test('shared review link lands on an open form without clicking the page',async({page},info)=>{
+  if(info.project.name==='mobile-chromium')await page.setViewportSize({width:320,height:640});
+  await page.route('**/api/public/reviews*',r=>r.fulfill({json:{count:0,average:0,reviews:[],nextCursor:null}}));
+  for(const [path,locale,label] of [['/review','ru','Ваше имя'],['/en/review','en','Your name']]){
+    await page.goto(path,{waitUntil:'domcontentloaded'});
+    await expect(page).toHaveURL(new RegExp('/'+locale+'#customer-reviews$'));
+    await expect(page.locator('#review-open')).toHaveAttribute('aria-expanded','true');
+    await expect(page.locator('#customer-reviews:focus, #review-form:focus')).toHaveCount(1);
+    await expect(page.getByLabel(label,{exact:true})).toBeInViewport();
+  }
+  await page.goto('/en',{waitUntil:'domcontentloaded'});
+  await expect(page.locator('#review-form')).toBeHidden();
+  await page.evaluate(()=>{window.location.hash='customer-reviews';});
+  await expect(page.getByLabel('Your name',{exact:true})).toBeInViewport();
+});

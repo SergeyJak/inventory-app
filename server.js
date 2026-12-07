@@ -1839,6 +1839,13 @@ app.get('/en', (req, res, next) => {
   return next();
 });
 
+app.get(['/review', '/ru/review', '/en/review'], (req, res, next) => {
+  if (!(isCatalogHost(req) || isLocalHost(req))) return next();
+  const locale = req.path.toLowerCase().startsWith('/en/') ? 'en' : 'ru';
+  res.set('Cache-Control', 'no-store');
+  return res.redirect(302, `/${locale}#customer-reviews`);
+});
+
 app.get('/catalog.html', (req, res, next) => {
   if (isCatalogHost(req)) {
     const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
