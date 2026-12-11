@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { encodeArchive } = require('../scripts/mongo-backup-lib');
+const { readProductionCollections } = require('../scripts/backup-mongo');
 const { createVerifiedFullBackup, expectedProductionNames } = require('../scripts/full-backup-export');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'heysmart-full-export-'));
@@ -38,8 +39,18 @@ function setup(collections, listedNames = collections.map(c => c.name), statusCh
       { name: 'assistantQuestions', documents: [{ _id: 'q-1', question: 'Mini 3' }] },
       { name: 'transactions', documents: [] },
     ];
-    const listedNames = [...collections.map(c => c.name), 'financeInvoices__inventory-app-pr-73', 'products__pr-74'];
+    const listedNames = [...collections.map(c => c.name), 'financeInvoices__inventory-app-pr-73', 'products__pr-74', 'socialInboxMessages'];
     assert.deepEqual(expectedProductionNames(listedNames.map(name => ({ name }))), collections.map(c => c.name).sort());
+
+    const readNames = [];
+    await readProductionCollections({
+      listCollections: () => ({ toArray: async () => listedNames.map(name => ({ name })) }),
+      collection: name => {
+        readNames.push(name);
+        return {find:()=>({toArray:async()=>[]})};
+      },
+    });
+    assert.deepEqual(readNames, collections.map(c => c.name).sort());
 
     const test = setup(collections, listedNames);
     const download = await createVerifiedFullBackup(test.client, test.backup);

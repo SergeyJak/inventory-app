@@ -89,10 +89,15 @@ test('cursor paginates equal timestamps and rejects malformed tokens', async () 
   const a=await store.list(scope,new Date(now));
   assert.equal(a.messages.length,50);
   const cursor=decodeInboxCursor(a.nextCursor);
-  assert.deepEqual(cursor,{timestamp:new Date(now),id:rows[49]._id});
+  assert.equal(cursor.timestamp.getTime(),now);
+  assert.equal(cursor.id,rows[49]._id);
+  assert.equal(typeof cursor.scope,'string');
   const b=await store.list(scope,new Date(now),cursor);
   assert.deepEqual(b,{messages:[rows[50]],nextCursor:null});
   assert.deepEqual(queries[1].$or,scope);
+  await assert.rejects(store.list([{channel:'facebook',accountId:'456'}],new Date(now),cursor),
+    {code:'INBOX_SCOPE_CHANGED'});
+  assert.equal(queries.length,2,'stale cursor is rejected before querying');
   assert.equal(decodeInboxCursor('bad'),null);
   assert.equal(decodeInboxCursor([a.nextCursor]),null);
 });

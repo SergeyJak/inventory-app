@@ -5,18 +5,19 @@ const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PATH = '/api/webhooks/meta/:channel';
 const CHANNELS = ['facebook', 'instagram'];
 const PAGE_SIZE = 50;
-function encodeInboxCursor(row) {
-  return Buffer.from(JSON.stringify([row.timestamp.toISOString(),row._id])).toString('base64url');
+function encodeInboxCursor(row, scope) {
+  return Buffer.from(JSON.stringify([row.timestamp.toISOString(),row._id,scope])).toString('base64url');
 }
 function decodeInboxCursor(raw) {
-  if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(raw)) return null;
+  if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,240}$/.test(raw)) return null;
   try {
     const value = JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
-    if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'string' ||
-        typeof value[1] !== 'string' || !/^[0-9a-f]{64}$/.test(value[1])) return null;
+    if (!Array.isArray(value) || value.length !== 3 || typeof value[0] !== 'string' ||
+        typeof value[1] !== 'string' || !/^[0-9a-f]{64}$/.test(value[1]) ||
+        typeof value[2] !== 'string' || !/^[0-9a-f]{64}$/.test(value[2])) return null;
     const timestamp = new Date(value[0]);
     if (timestamp.toISOString() !== value[0]) return null;
-    return {timestamp,id:value[1]};
+    return {timestamp,id:value[1],scope:value[2]};
   } catch { return null; }
 }
 const isId = value => typeof value === 'string' && /^[0-9]{1,40}$/.test(value);
@@ -98,6 +99,10 @@ function createInboxStore(collectionProvider) {
       }
     },
     async list(accounts, now = new Date(), cursor = null) {
+      const scope = digest(JSON.stringify(accounts.map(a => a.channel + ':' + a.accountId).sort()));
+      if (cursor && cursor.scope !== scope) {
+        throw Object.assign(new Error('Inbox account scope changed'),{code:'INBOX_SCOPE_CHANGED'});
+      }
       if (!accounts.length) return {messages:[],nextCursor:null};
       const c = await ready();
       const filter = { $or: accounts, expiresAt: { $gt: now }, deleted: { $ne: true } };
@@ -108,7 +113,7 @@ function createInboxStore(collectionProvider) {
       const rows = await c.find(filter, { projection: { _id: 1, channel: 1, conversation: 1, text: 1, timestamp: 1 } })
         .sort({ timestamp: -1, _id: -1 }).limit(PAGE_SIZE + 1).toArray();
       const messages = rows.slice(0,PAGE_SIZE);
-      return {messages,nextCursor:rows.length > PAGE_SIZE ? encodeInboxCursor(messages.at(-1)) : null};
+      return {messages,nextCursor:rows.length > PAGE_SIZE ? encodeInboxCursor(messages.at(-1),scope) : null};
     },
     async removeConversation(accounts, conversation) {
       if (!accounts.length) return 0;
@@ -164,7 +169,10 @@ function registerMetaInbox(app, { express, env = process.env, enabled, store, re
       const scopedAccounts = accounts();
       return res.json({ enabled: true, configuredChannels: scopedAccounts.map(a => a.channel),
         ...await store.list(scopedAccounts, new Date(), cursor) });
-    } catch { return res.status(503).json({ error: 'Inbox unavailable' }); }
+    } catch (error) {
+      if (error?.code === 'INBOX_SCOPE_CHANGED') return res.status(409).json({code:'INBOX_SCOPE_CHANGED'});
+      return res.status(503).json({ error: 'Inbox unavailable' });
+    }
   });
   app.delete('/api/admin/social/inbox/:conversation', ...guards, async (req, res) => {
     if (!available(req)) return res.sendStatus(404);

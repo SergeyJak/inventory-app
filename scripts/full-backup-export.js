@@ -1,5 +1,5 @@
 const fs = require('fs');
-const { createBackup, isPreviewCollection } = require('./backup-mongo');
+const { createBackup, isProductionBackupCollection } = require('./backup-mongo');
 const { decodeArchive } = require('./mongo-backup-lib');
 
 const DATABASE = 'inventory';
@@ -7,13 +7,13 @@ const DATABASE = 'inventory';
 function expectedProductionNames(listed) {
   return listed
     .map(item => item && item.name)
-    .filter(name => typeof name === 'string' && name && !name.startsWith('system.') && !isPreviewCollection(name))
+    .filter(isProductionBackupCollection)
     .sort();
 }
 
 // Create and verify a fresh archive before any bytes are sent to the browser.
 // This backs up all working inventory collections, but deliberately excludes
-// the per-PR test copies that are not part of the production inventory.
+// the per-PR test copies and the short-lived Meta inbox.
 async function createVerifiedFullBackup(client, backupFn = createBackup) {
   if (!client || typeof client.db !== 'function') {
     throw new Error('MongoDB is unavailable for full backup');

@@ -4673,6 +4673,9 @@ app.post('/api/save', requireInventoryHost, requireAuth, requireAdmin, async (re
 
 let fullBackupDownloadRunning = false;
 app.post('/api/backups/full/export', requireInventoryHost, requireAuth, requireAdmin, async (req, res) => {
+  if (!isProductionRailwayEnvironment() || requestHost(req) !== INVENTORY_HOST) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   if (!USE_MONGO || !mongoClient) {
     return res.status(503).json({ error: 'Full MongoDB backup is unavailable' });
   }

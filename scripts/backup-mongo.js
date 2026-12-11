@@ -21,6 +21,12 @@ function isPreviewCollection(name) {
   return /__inventory-app-pr-|__pr-/i.test(name);
 }
 
+function isProductionBackupCollection(name) {
+  // Meta messages expire separately and must not persist in longer-lived exports.
+  return typeof name === 'string' && Boolean(name) && !name.startsWith('system.') &&
+    !isPreviewCollection(name) && name !== 'socialInboxMessages';
+}
+
 function assertSafeRestoreTarget(name) {
   if (typeof name !== 'string' || !name.startsWith(RESTORE_TEST_PREFIX)) {
     throw new Error('Unsafe restore target rejected: ' + String(name));
@@ -50,7 +56,7 @@ async function readProductionCollections(db) {
   const listed = await db.listCollections({}, { nameOnly: true }).toArray();
   const names = listed
     .map(item => item.name)
-    .filter(name => name && !name.startsWith('system.') && !isPreviewCollection(name))
+    .filter(isProductionBackupCollection)
     .sort();
 
   const collections = [];
@@ -183,6 +189,7 @@ module.exports = {
   createBackup,
   createRestoreTestDbName,
   isPreviewCollection,
+  isProductionBackupCollection,
   readProductionCollections,
   restoreTest,
 };

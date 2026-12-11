@@ -13,6 +13,12 @@
       location.replace(res.status === 401 ? '/login.html' : '/');
       throw new Error('Нет доступа');
     }
+    if (res.status === 409) {
+      const result = await res.json().catch(() => ({}));
+      if (result.code === 'INBOX_SCOPE_CHANGED') {
+        throw Object.assign(new Error('Аккаунты Meta изменились.'), {code:result.code});
+      }
+    }
     if (!res.ok) throw new Error(res.status === 429 ? 'Лимит запросов. Попробуйте позже.' : 'Запрос не выполнен (' + res.status + ')');
     return res.json();
   }
@@ -77,8 +83,13 @@
       }
       inboxCursor = result.nextCursor || null; more.hidden = !inboxCursor;
       status.textContent = inboxIds.size ? 'Показано сообщений: ' + inboxIds.size : 'Новых текстовых сообщений пока нет.';
-    } catch (error) { status.textContent = error.message; }
-    finally { lockInbox(false); }
+    } catch (error) {
+      if (append && error.code === 'INBOX_SCOPE_CHANGED') {
+        lockInbox(false);
+        return await loadInbox();
+      }
+      status.textContent = error.message;
+    } finally { lockInbox(false); }
   }
   refresh.addEventListener('click', () => loadInbox());
   more.addEventListener('click', () => loadInbox(true));
