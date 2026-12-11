@@ -1529,6 +1529,8 @@ const ALLOWED_ORIGINS = new Set([
 const INVENTORY_PUBLIC_FILES = new Map([
   ['/', 'index.html'],
   ['/reviews', 'reviews-admin.html'],
+  ['/social-manager', 'social-manager.html'],
+  ['/social-manager-ui.js', 'social-manager-ui.js'],
   ['/reviews-admin.js', 'reviews-admin.js'],
   ['/index.html', 'index.html'],
   ['/login.html', 'login.html'],
@@ -2082,6 +2084,14 @@ function requireAdmin(req, res, next) {
   }
   next();
 }
+
+require('./social-manager').registerSocialManager(app, {
+  requireInventoryHost, requireAuth, requireAdmin,
+  getProducts: async () => publicProductsFromData((await dbGetAll()).products),
+  isEnabled: req => process.env.SOCIAL_DRAFT_ENABLED === 'true'
+    && isProductionRailwayEnvironment() && !isRailwayPreviewHost(requestHost(req)),
+  rateAllowed: req => assistantRateAllowed(req, 'social-draft', 5),
+});
 
 registerReviews(app, {
   collection: () => db?.collection('customerReviews' + (!isProductionRailwayEnvironment() && previewCollectionSuffix() ? '__' + previewCollectionSuffix() : '')),
