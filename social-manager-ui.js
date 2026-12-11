@@ -28,14 +28,17 @@
   }
   const oauthStatus = $('social-oauth-status'), oauthConnect = $('social-oauth-connect'), oauthRemove = $('social-oauth-remove');
   const igSubscriptionCheck = $('social-ig-subscription-check'), igSubscriptionStatus = $('social-ig-subscription-status');
+  const igSubscriptionActivate = $('social-ig-subscription-activate');
   const oauthResult = new URLSearchParams(location.search).get('meta_oauth');
-  const oauthMessages = {saved:'Токен сохранён. Получение сообщений ещё не проверено.',invalid:'Сессия подключения истекла или недействительна.',cancelled:'Подключение отменено.',asset_mismatch:'Meta вернула другой бизнес-портфель или аккаунт. Проверьте настройки.',permission_mismatch:'Meta не выдала нужные права или выдала лишние. Проверьте конфигурацию подключения.',failed:'Не удалось получить или проверить токен.'};
+  const oauthMessages = {saved:'Токен сохранён. Получение сообщений ещё не проверено.',invalid:'Сессия подключения истекла или недействительна.',cancelled:'Подключение отменено.',asset_mismatch:'Meta вернула другой бизнес-портфель или аккаунт. Проверьте настройки.',permission_mismatch:'Meta не выдала нужные права или выдала лишние. Проверьте конфигурацию подключения.',busy:'Подключение занято активацией. Попробуйте позже.',failed:'Не удалось получить или проверить токен.'};
   if (oauthResult) history.replaceState(null,'',location.pathname);
   let oauthCapabilities = {};
+  const describeOAuthError = error => igSubscriptionErrors[error.code] || error.message;
   function updateOAuthControls(pending = false) {
     oauthConnect.disabled = pending || oauthCapabilities.enabled !== true;
     oauthRemove.disabled = pending || oauthCapabilities.canRemove !== true;
     igSubscriptionCheck.disabled = pending || oauthCapabilities.authorized !== true;
+    igSubscriptionActivate.disabled = pending || oauthCapabilities.canActivate !== true;
   }
   async function loadOAuth() {
     try {
@@ -52,13 +55,13 @@
       const url=new URL(result.url);
       if(url.origin!=='https://www.facebook.com'||url.pathname!=='/dialog/oauth') throw new Error('Недопустимый URL');
       location.assign(url.href);
-    } catch(error){oauthStatus.textContent=error.message;updateOAuthControls();}
+    } catch(error){oauthStatus.textContent=describeOAuthError(error);updateOAuthControls();}
   });
   oauthRemove.addEventListener('click',async()=>{
     if(!confirm('Удалить локальный токен? Для полного отзыва доступа удалите приложение в Meta.')) return;
     updateOAuthControls(true);
     try{await request('/api/admin/social/oauth/connection',{method:'DELETE'});location.replace('/social-manager');}
-    catch(error){oauthStatus.textContent=error.message;updateOAuthControls();}
+    catch(error){oauthStatus.textContent=describeOAuthError(error);updateOAuthControls();}
   });
   const igSubscriptionErrors = {
     OAUTH_DISABLED_OR_NOT_CONFIGURED:'Проверка Meta отключена или не настроена.',
@@ -73,12 +76,22 @@
     META_API_UNAVAILABLE:'Не удалось получить безопасный ответ от Meta. Проверьте подключение и повторите попытку.',
     META_INVALID_RESPONSE:'Meta вернула ответ в неожиданном формате.',
     RATE_LIMITED:'Слишком много проверок. Повторите позже.',
+    META_ACTIVATION_CONFIRM_REQUIRED:'Необходимо подтвердить активацию.',
+    META_WEBHOOK_NOT_CONFIGURED:'Для активации нужен тестовый режим вебхука без сохранения сообщений.',
+    META_INBOX_MUST_BE_DISABLED:'Перед активацией отключите приём сообщений в HeySmart.',
+    META_ACTIVATION_BUSY:'Подключение занято другой операцией. Попробуйте позже.',
+    META_SUBSCRIPTION_UNKNOWN:'Подписка не изменена: текущий статус не определён.',
+    META_SUBSCRIPTION_OTHER_FIELDS:'Подписка не изменена: уже есть другие поля. Проверьте настройки в Meta.',
+    META_SUBSCRIPTION_UNEXPECTED_FIELDS:'Meta показала дополнительные поля после запроса. Проверьте поля приложения в Meta и не повторяйте активацию.',
+    META_ACTIVATION_UNCONFIRMED:'Результат активации не подтверждён. Сначала нажмите «Проверить подписку Instagram».',
   };
-  igSubscriptionCheck.addEventListener('click',async()=>{
-    igSubscriptionCheck.disabled=true;
-    igSubscriptionStatus.textContent='Проверяем подписку Instagram в Meta…';
+  async function runSubscription(activate) {
+    if(activate ? igSubscriptionActivate.disabled : igSubscriptionCheck.disabled) return;
+    if(activate && !confirm('Запросить у Meta подписку на события messages? Meta начнёт доставлять события. В тестовом режиме HeySmart их подтверждает, но не сохраняет и не отправляет сообщения.')) return;
+    updateOAuthControls(true);
+    igSubscriptionStatus.textContent=activate?'Активируем подписку и проверяем результат…':'Проверяем подписку Instagram в Meta…';
     try {
-      const result=await request('/api/admin/social/oauth/subscription');
+      const result=await request('/api/admin/social/oauth/subscription',activate?{method:'POST',body:JSON.stringify({confirm:'messages'})}:{});
       const fields=Array.isArray(result.fields)?result.fields:null;
       const unknown='не удалось определить';
       const subscription=result.status==='subscribed'?'подписка приложения есть':
@@ -86,11 +99,13 @@
       igSubscriptionStatus.textContent='Instagram Graph ID '+result.accountId+': '+subscription+'. '+
         'Наше приложение: '+(result.appPresent===true?'найдено':result.appPresent===false?'не найдено':unknown)+'. '+
         'Поле messages: '+(result.messagesSubscribed===true?'подписано':result.messagesSubscribed===false?'не подписано':unknown)+'. '+
-        'Поля: '+(fields===null?unknown:fields.length?fields.join(', '):'нет')+'. Получение сообщений этим действием не включается.';
+        'Поля: '+(fields===null?unknown:fields.length?fields.join(', '):'нет')+'. Сохранение сообщений этим действием не включается.';
     } catch(error) {
       igSubscriptionStatus.textContent=igSubscriptionErrors[error.code]||error.message;
-    } finally {igSubscriptionCheck.disabled=oauthCapabilities.authorized!==true;}
-  });
+    } finally {updateOAuthControls();}
+  }
+  igSubscriptionCheck.addEventListener('click',()=>runSubscription(false));
+  igSubscriptionActivate.addEventListener('click',()=>runSubscription(true));
   let inboxBusy = false, inboxCursor = null;
   const inboxGroups = new Map(), inboxIds = new Set();
   const more = $('social-inbox-more'), refresh = $('social-inbox-refresh');

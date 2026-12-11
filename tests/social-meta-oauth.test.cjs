@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,getInstagramSubscription,exchangeAndVerify,registerMetaOAuth}=require('../social-meta-oauth');
+const {CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,getInstagramSubscription,activateInstagramSubscription,exchangeAndVerify,registerMetaOAuth}=require('../social-meta-oauth');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const env={SOCIAL_OAUTH_ENABLED:'true',SOCIAL_META_APP_ID:'123',SOCIAL_IG_CONFIG_ID:'456',SOCIAL_IG_ACCOUNT_ID:'17841469759050645',SOCIAL_IG_BUSINESS_ID:'987',SOCIAL_IG_USERNAME:'shop.test',SOCIAL_IG_APP_SECRET:'fixture-secret-123456',SOCIAL_OAUTH_ENCRYPTION_KEY:'a'.repeat(64)};
@@ -176,15 +176,33 @@ test('Instagram subscription diagnostics fail closed and never expose provider d
   await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({unexpected:true})),/META_INVALID_RESPONSE/);
 });
 
+function mutationLockFixture() {
+  let lease=null;
+  return {
+    update:async(q,u,options)=>{
+      assert.equal(q._id,'instagram-mutation-lock');
+      assert.equal(options.upsert,true);
+      if(lease && lease.expiresAt>q.expiresAt.$lte) throw Object.assign(new Error('busy fixture'),{code:11000});
+      lease=u.$set;
+    },
+    remove:async(q)=>{
+      assert.equal(q._id,'instagram-mutation-lock');
+      if(lease?.owner===q.owner)lease=null;
+    },
+  };
+}
+
 test('routes consume state once, bind browser cookie and never disclose token',async()=>{
   const routes=new Map(), app={};
   for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h);
   const guard=()=>{};let saved,attempt,pending,requests=0,live=true,metaFailure=null;const settings={...env};
   let holdNextStateWrite,holdNextProviderRequest;
+  const lock=mutationLockFixture();
   const collection=name=>{
     assert.equal(name,'socialOAuthCredentials');
     return {
-      updateOne:async(q,u)=>{
+      updateOne:async(q,u,options)=>{
+        if(q._id!=='instagram')return lock.update(q,u,options);
         attempt=u.$set.attempt;pending=u.$set.pending;
         const wait=holdNextStateWrite;holdNextStateWrite=null;
         await wait?.();
@@ -199,7 +217,7 @@ test('routes consume state once, bind browser cookie and never disclose token',a
         if(q.attempt!==attempt)return {matchedCount:0};
         saved=row;attempt=pending=null;return {matchedCount:1};
       },
-      deleteOne:async()=>{saved=attempt=pending=null;},
+      deleteOne:async(q)=>{if(q._id!=='instagram')return lock.remove(q);saved=attempt=pending=null;},
       findOne:async(_query,options)=>saved?(options?.projection?.token?{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,appId:saved.appId,scope:saved.scope,token:saved.token,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,savedAt:saved.savedAt,expiresAt:saved.expiresAt}):null,
     };
   };
@@ -255,7 +273,7 @@ test('routes consume state once, bind browser cookie and never disclose token',a
   settings.SOCIAL_OAUTH_ENABLED='false';
   const status=routes.get('get /api/admin/social/oauth/status').at(-1);
   res=response();await status({},res);
-  assert.deepEqual(res.body,{enabled:false,authorized:false,canRemove:true});
+  assert.deepEqual(res.body,{enabled:false,authorized:false,canRemove:true,canActivate:false});
   res=response();await routes.get('delete /api/admin/social/oauth/connection').at(-1)({},res);
   assert.equal(res.body.removed,true);assert.equal(saved,null);assert.equal(pending,null);
   releaseExchange.resolve();await exchange;
@@ -279,7 +297,7 @@ test('admin page still offers token removal when new connections are disabled',a
     localStorage:{getItem:key=>key==='inv_role'?'admin':'test-session'},
     fetch:async(path,options)=>{
       fetches.push([path,options.method]);
-      const value=path.endsWith('/oauth/status')?{enabled:false,authorized:false,canRemove:true}:
+      const value=path.endsWith('/oauth/status')?{enabled:false,authorized:false,canRemove:true,canActivate:false}:
         path.endsWith('/connection')?{removed:true}:{enabled:false};
       return {ok:true,json:async()=>value};
     },
@@ -294,7 +312,7 @@ test('admin page still offers token removal when new connections are disabled',a
 });
 
 test('admin settings can run a read-only Instagram subscription check and render safe status',async()=>{
-  const elements=new Map(),fetches=[];
+  const elements=new Map(),fetches=[];let confirmed=false,activationBody;
   const document={
     getElementById(id){
       if(!elements.has(id))elements.set(id,{disabled:true,textContent:'',addEventListener(type,fn){this[type]=fn;},replaceChildren(){}});
@@ -305,14 +323,14 @@ test('admin settings can run a read-only Instagram subscription check and render
   const replies={
     '/api/admin/social/status':{draftEnabled:false},
     '/api/admin/social/inbox':{enabled:false,configuredChannels:[],messages:[]},
-    '/api/admin/social/oauth/status':{enabled:true,authorized:true,canRemove:true,connection:{username:'shop.test',accountId:'17841469759050645'}},
+    '/api/admin/social/oauth/status':{enabled:true,authorized:true,canRemove:true,canActivate:true,connection:{username:'shop.test',accountId:'17841469759050645'}},
     '/api/admin/social/oauth/subscription':{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true},
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../social-manager-ui'),'utf8'),{
-    document,URLSearchParams,confirm:()=>false,history:{replaceState(){}},
+    document,URLSearchParams,confirm:()=>confirmed,history:{replaceState(){}},
     location:{search:'',pathname:'/social-manager',replace(){}},
     localStorage:{getItem:key=>key==='inv_role'?'admin':'test-session'},
-    fetch:async(path,options)=>{fetches.push([path,options.method]);return {ok:true,json:async()=>replies[path]||{}};},
+    fetch:async(path,options)=>{fetches.push([path,options.method]);if(options.method==='POST') activationBody=JSON.parse(options.body);return {ok:true,json:async()=>replies[path]||{}};},
   });
   await new Promise(resolve=>setImmediate(resolve));
   const button=elements.get('social-ig-subscription-check');
@@ -332,4 +350,168 @@ test('admin settings can run a read-only Instagram subscription check and render
   const missingFields=elements.get('social-ig-subscription-status').textContent;
   assert.match(missingFields,/Наше приложение: найдено/);
   assert.match(missingFields,/Поле messages: не удалось определить/);
+  const activate=elements.get('social-ig-subscription-activate');
+  assert.equal(activate.disabled,false);
+  const before=fetches.length;
+  await activate.click();
+  assert.equal(fetches.length,before);
+  confirmed=true;
+  replies['/api/admin/social/oauth/subscription']={status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true};
+  await activate.click();
+  assert.deepEqual(fetches.at(-1),['/api/admin/social/oauth/subscription','POST']);
+  assert.deepEqual(activationBody,{confirm:'messages'});
+  assert.match(elements.get('social-ig-subscription-status').textContent,/Поле messages: подписано/);
+});
+
+test('subscription activation writes only messages, verifies GET and is idempotent',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  let active=false;const methods=[];
+  const fetcher=async(url,options)=>{
+    const target=new URL(url);
+    assert.equal(target.origin,'https://graph.facebook.com');
+    assert.equal(target.pathname,'/v27.0/'+c.accountId+'/subscribed_apps');
+    assert.equal(target.searchParams.has('access_token'),false);
+    assert.equal(target.searchParams.get('appsecret_proof'),crypto.createHmac('sha256',c.secret).update(token).digest('hex'));
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    assert.equal(options.redirect,'error');
+    methods.push(options.method);
+    if(options.method==='POST'){
+      assert.equal(options.body,'subscribed_fields=messages');
+      assert.equal(options.headers['Content-Type'],'application/x-www-form-urlencoded');
+      active=true;return metaResponse({success:true});
+    }
+    return metaResponse({data:active?[{id:c.appId,subscribed_fields:['messages']}]:[]});
+  };
+  const result=await activateInstagramSubscription(c,credential,fetcher);
+  assert.equal(result.messagesSubscribed,true);
+  assert.ok(!JSON.stringify(result).includes(token));
+  assert.deepEqual(methods,['GET','POST','GET']);
+  await activateInstagramSubscription(c,credential,fetcher);
+  assert.deepEqual(methods,['GET','POST','GET','GET']);
+});
+
+test('activation refuses ambiguous or unrelated fields and does not retry writes',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  for(const [payload,code] of [
+    [{data:[{id:c.appId}]},/META_SUBSCRIPTION_UNKNOWN/],
+    [{data:[{id:c.appId,subscribed_fields:['comments']}]},/META_SUBSCRIPTION_OTHER_FIELDS/]
+  ]){
+    await assert.rejects(activateInstagramSubscription(c,credential,async(_url,options)=>{
+      assert.equal(options.method,'GET');return metaResponse(payload);
+    }),code);
+  }
+  let methods=[];
+  await assert.rejects(activateInstagramSubscription(c,credential,async(_url,options)=>{
+    methods.push(options.method);
+    return metaResponse(options.method==='POST'?{success:true}:{data:[]});
+  }),/META_ACTIVATION_UNCONFIRMED/);
+  assert.deepEqual(methods,['GET','POST','GET']);
+  methods=[];
+  await assert.rejects(activateInstagramSubscription(c,credential,async(_url,options)=>{
+    methods.push(options.method);
+    if(options.method==='POST')throw Error('sensitive transport error');
+    return metaResponse({data:[]});
+  }),/META_ACTIVATION_UNCONFIRMED/);
+  assert.deepEqual(methods,['GET','POST']);
+  await assert.rejects(activateInstagramSubscription({...c,accountId:'670657789454799'},credential,async()=>assert.fail('wrong ID must not call Meta')),/META_ACCOUNT_MISMATCH/);
+});
+
+test('activation rejects conflicting rows and reports unexpected fields without a second write',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  let calls=[];
+  await assert.rejects(activateInstagramSubscription(c,credential,async(_,options)=>{
+    calls.push(options.method);
+    return metaResponse({data:[{id:c.appId,subscribed_fields:[]},{id:c.appId,subscribed_fields:['comments']}]});
+  }),/META_SUBSCRIPTION_UNKNOWN/);
+  assert.deepEqual(calls,['GET']);
+  calls=[];
+  await assert.rejects(activateInstagramSubscription(c,credential,async(_,options)=>{
+    calls.push(options.method);
+    return metaResponse(options.method==='POST'?{success:true}:calls.length===1?{data:[]}:
+      {data:[{id:c.appId,subscribed_fields:['messages','message_reactions']}]});
+  }),/META_SUBSCRIPTION_UNEXPECTED_FIELDS/);
+  assert.deepEqual(calls,['GET','POST','GET']);
+});
+
+test('activation POST requires confirmation, production config, saved credentials and admin guards',async()=>{
+  const routes=new Map(),app={};
+  for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h);
+  const guard=()=>{};
+  const settings={...env,SOCIAL_WEBHOOK_VERIFY_ENABLED:'true',SOCIAL_IG_VERIFY_TOKEN:'fixture-verify-token'};
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c),savedAt:new Date()};
+  let saved=null,active=false,live=true,allowed=true,writes=0;
+  const lock=mutationLockFixture();
+  registerMetaOAuth(app,{env:settings,production:()=>live,collection:()=>({findOne:async()=>saved,updateOne:lock.update,deleteOne:lock.remove}),
+    requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>allowed,
+    fetchImpl:async(_url,options)=>{
+      if(options.method==='POST'){writes++;active=true;return metaResponse({success:true});}
+      return metaResponse({data:active?[{id:c.appId,subscribed_fields:['messages']}]:[]});
+    }});
+  const route=routes.get('post /api/admin/social/oauth/subscription');
+  assert.deepEqual(route.slice(0,3),[guard,guard,guard]);
+  const run=async(body)=>{
+    const res={code:200,headers:{},set(k,v){this.headers[k]=v;},status(n){this.code=n;return this;},json(v){this.body=v;return this;}};
+    route[3]({},res,()=>{});await route.at(-1)({body},res);return res;
+  };
+  assert.equal((await run({})).code,400);
+  const confirm={confirm:'messages'};
+  settings.SOCIAL_WEBHOOK_VERIFY_ENABLED='false';
+  assert.equal((await run(confirm)).body.code,'META_WEBHOOK_NOT_CONFIGURED');
+  settings.SOCIAL_WEBHOOK_VERIFY_ENABLED='true';
+  assert.equal((await run(confirm)).body.code,'META_WEBHOOK_NOT_CONFIGURED');
+  settings.SOCIAL_IG_WEBHOOK_DISCARD_ENABLED='true';
+  settings.SOCIAL_INBOX_ENABLED='true';
+  assert.equal((await run(confirm)).body.code,'META_INBOX_MUST_BE_DISABLED');
+  settings.SOCIAL_INBOX_ENABLED='false';
+  live=false;assert.equal((await run(confirm)).code,503);live=true;
+  allowed=false;assert.equal((await run(confirm)).code,429);allowed=true;
+  assert.equal((await run(confirm)).body.code,'INSTAGRAM_NOT_CONNECTED');
+  saved={...credential,expiresAt:new Date(0)};
+  assert.equal((await run(confirm)).body.code,'INSTAGRAM_NOT_CONNECTED');
+  assert.equal(writes,0);
+  saved=credential;
+  const res=await run(confirm);
+  assert.equal(res.code,200);assert.equal(res.headers['Cache-Control'],'no-store');
+  assert.equal(res.body.messagesSubscribed,true);assert.equal(writes,1);
+  assert.ok(!JSON.stringify(res.body).includes(token));
+  await run(confirm);assert.equal(writes,1);
+});
+
+test('two instances share the activation lock and deletion cannot report success during activation',async()=>{
+  const lock=mutationLockFixture();
+  const settings={...env,SOCIAL_WEBHOOK_VERIFY_ENABLED:'true',SOCIAL_IG_WEBHOOK_DISCARD_ENABLED:'true',
+    SOCIAL_IG_VERIFY_TOKEN:'fixture-verify-token',SOCIAL_INBOX_ENABLED:'false'};
+  let saved={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c),savedAt:new Date()};
+  let active=false,writes=0,reads=0;
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  const collection=()=>({
+    findOne:async()=>saved,updateOne:lock.update,
+    deleteOne:async q=>{if(q._id==='instagram')saved=null;else await lock.remove(q);},
+  });
+  const fetchImpl=async(_,options)=>{
+    if(options.method==='POST'){writes++;active=true;return metaResponse({success:true});}
+    if(++reads===1){started.resolve();await release.promise;}
+    return metaResponse({data:active?[{id:c.appId,subscribed_fields:['messages']}]:[]});
+  };
+  function instance() {
+    const routes=new Map(),app={};
+    for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h.at(-1));
+    registerMetaOAuth(app,{env:settings,production:()=>true,collection,fetchImpl,
+      requireInventoryHost(){},requireAuth(){},requireAdmin(){},rateAllowed:()=>true});
+    return async (method,path)=>{
+      const res={code:200,status(n){this.code=n;return this;},json(v){this.body=v;return this;}};
+      await routes.get(method+' /api/admin/social/oauth/'+path)({body:{confirm:'messages'}},res);
+      return res;
+    };
+  }
+  const first=instance(),second=instance(),activation=first('post','subscription');
+  await started.promise;
+  assert.equal((await second('post','subscription')).body.code,'META_ACTIVATION_BUSY');
+  assert.equal((await second('delete','connection')).body.code,'META_ACTIVATION_BUSY');
+  assert.equal(writes,0);assert.ok(saved);
+  release.resolve();
+  assert.equal((await activation).code,200);
+  assert.equal(writes,1);
+  assert.deepEqual((await second('delete','connection')).body,{removed:true});
+  assert.equal(saved,null);
 });
