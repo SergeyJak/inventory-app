@@ -118,7 +118,25 @@ async function withInstagramMutation(collection, fn) {
     try {await collection.deleteOne({_id:MUTATION_LOCK_ID,owner},{maxTimeMS:5000});} catch {}
   }
 }
-async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,{requireComplete=false,signal}={}) {
+// A fixed schema only: never return provider URLs, cursors, IDs, names, error bodies or tokens.
+function subscriptionShape(data,c,endpoint) {
+  const shape=value=>value===undefined?'missing':value===null?'null':Array.isArray(value)?'array':typeof value;
+  const match=value=>exactId(value)===c.appId;
+  const paging=data.paging;
+  return {rows:data.data.length,items:data.data.slice(0,8).map(item=>({
+    type:shape(item),id:shape(item?.id),idMatches:match(item?.id),
+    appId:shape(item?.app_id),appIdMatches:match(item?.app_id),
+    app:shape(item?.app),appIdNestedMatches:match(item?.app?.id),
+    application:shape(item?.application),applicationIdMatches:match(item?.application?.id),
+    subscribedFields:shape(item?.subscribed_fields),
+    fields:shape(item?.fields),
+    nestedAppFields:shape(item?.app?.subscribed_fields),
+    nestedApplicationFields:shape(item?.application?.subscribed_fields),
+    hasMessages:Array.isArray(item?.subscribed_fields)&&item.subscribed_fields.includes('messages')
+  })),paging:shape(paging),next:shape(paging?.next),
+  validNextCursor:subscriptionPageCursor(paging,endpoint)!==null};
+}
+async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,{requireComplete=false,signal,onDiagnostic}={}) {
   if (c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID || credential?.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
       credential?.appId!==c.appId || credential?.scope!==scope(c)) throw new Error('META_ACCOUNT_MISMATCH');
   const token=decryptToken(credential.token,c);
@@ -142,6 +160,7 @@ async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,
     catch(error) {throw new Error(options.signal.aborted || metaDiagnostic(error)==='META_TIMEOUT'?'META_TIMEOUT':'META_INVALID_RESPONSE');}
     if (!response.ok || data?.error) throw new Error(metaDiagnostic(data?.error));
     if (!data || !Array.isArray(data.data)) throw new Error('META_INVALID_RESPONSE');
+    if(onDiagnostic) onDiagnostic(subscriptionShape(data,c,endpoint));
     for (const item of data.data) {
       const id=exactId(item?.id);
       if(id===null) {unidentified=true;continue;}
@@ -291,7 +310,12 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
           {projection:{_id:0,scope:1,appId:1,accountId:1,token:1,savedAt:1,expiresAt:1}});
         if(!credential?.savedAt || credential.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
             (credential.expiresAt && credential.expiresAt<=new Date())) throw new Error('INSTAGRAM_NOT_CONNECTED');
-        if(!activate) return getInstagramSubscription(c,credential,fetchImpl);
+        if(!activate) {
+          const pages=[];
+          const result=await getInstagramSubscription(c,credential,fetchImpl,{requireComplete:true,onDiagnostic:page=>pages.push(page)});
+          return result.status==='unknown' || result.messagesSubscribed===null
+            ? {...result,diagnostic:{pages}} : result;
+        }
         const signal=AbortSignal.timeout(40000);
         return activateInstagramSubscription(c,credential,fetchImpl,{signal,beforePost:()=>{
           const error=activationConfigError();
