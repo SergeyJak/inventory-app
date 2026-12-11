@@ -24,7 +24,7 @@ function config(env) {
   return { appId, configId, secret, accountId, businessId, username: username.toLowerCase(), key: Buffer.from(keyHex,'hex') };
 }
 function scope(c) {
-  return hash(JSON.stringify([c.appId,c.configId,c.accountId,c.businessId,c.username]));
+  return crypto.createHmac('sha256',c.key).update(JSON.stringify([c.appId,c.configId,c.accountId,c.businessId,c.username,c.secret])).digest('hex');
 }
 function loginUrl(c, state) {
   const url = new URL('https://www.facebook.com/dialog/oauth');
@@ -90,7 +90,7 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
     try {
       const row=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
         {projection:{_id:0,accountId:1,username:1,businessId:1,savedAt:1,expiresAt:1}});
-      const authorized=Boolean(row && (!row.expiresAt || row.expiresAt>new Date()));
+      const authorized=Boolean(row?.savedAt && (!row.expiresAt || row.expiresAt>new Date()));
       return res.json({enabled:true,authorized,connection:authorized?row:null});
     } catch {return res.status(503).json({error:'OAuth status unavailable'});}
   });
@@ -105,6 +105,10 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       const expiry=Math.min(now+TTL, Number.isFinite(req.user.exp)?req.user.exp*1000:now+TTL);
       if(expiry<=now) return res.status(401).json({error:'Session expired'});
       await states.insertOne({_id:hash(state),browser:hash(browser),scope:scope(c),expiresAt:new Date(expiry)});
+      // Only the most recently initiated attempt may replace the credential.
+      // Removal deletes this marker, so a callback already in flight cannot restore it.
+      await collection('socialOAuthCredentials').updateOne({_id:'instagram'},
+        {$set:{attempt:hash(state)}},{upsert:true});
       res.cookie(COOKIE,browser,{...cookieOptions,maxAge:expiry-now});
       return res.json({url:loginUrl(c,state)});
     } catch {return res.status(503).json({error:'OAuth start unavailable'});}
@@ -124,8 +128,9 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       if(!consumed) return finish('invalid');
       if(req.query.error || typeof req.query.code!=='string' || !req.query.code || req.query.code.length>16000) return finish('cancelled');
       const verified=await exchangeAndVerify(c,req.query.code,fetchImpl);
-      await collection('socialOAuthCredentials').replaceOne({_id:'instagram'},{_id:'instagram',...verified},{upsert:true});
-      return finish('saved');
+      const result=await collection('socialOAuthCredentials').replaceOne({_id:'instagram',attempt:hash(state)},
+        {_id:'instagram',...verified});
+      return finish(result.matchedCount===1?'saved':'invalid');
     } catch(error) {
       return finish(error?.message==='META_ASSET_MISMATCH'?'asset_mismatch':'failed');
     }
