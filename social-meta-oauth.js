@@ -162,7 +162,12 @@ async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,
     if (!data || !Array.isArray(data.data)) throw new Error('META_INVALID_RESPONSE');
     if(onDiagnostic) onDiagnostic(subscriptionShape(data,c,endpoint));
     for (const item of data.data) {
-      const id=exactId(item?.id);
+      // Unified Login returns app_id; older Graph responses may use id.
+      // Conflicting or malformed identifiers must never authorize a subscription write.
+      const legacyId=exactId(item?.id), appId=exactId(item?.app_id);
+      const hasLegacy=Object.hasOwn(item??{},'id'), hasApp=Object.hasOwn(item??{},'app_id');
+      const id=(hasLegacy && legacyId===null) || (hasApp && appId===null) ||
+        (hasLegacy && hasApp && legacyId!==appId) ? null : appId??legacyId;
       if(id===null) {unidentified=true;continue;}
       if(id!==c.appId) continue;
       const allFields=item.subscribed_fields;
