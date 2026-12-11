@@ -469,6 +469,16 @@ async function migrateEmbeddedFinanceToStandalone() {
 }
 
 // ── STORAGE ABSTRACTION ──────────────────────────────────────
+async function dbGetProducts() {
+  if (USE_MONGO) {
+    return db.collection(dataCollectionName('products')).find({}, { projection: {
+      _id: 0, id: 1, productType: 1, color: 1, sellPrice: 1, stock: 1, buyPrice: 1, lots: 1
+    } }).toArray();
+  }
+  recoverPendingDataWrite();
+  return JSON.parse(fs.readFileSync(FILES.products, 'utf8'));
+}
+
 async function dbGetAll() {
   if (USE_MONGO) {
     const [products, transactions, andreyReturns, subAccounts, hostSubscriptions] = await Promise.all([
@@ -1529,6 +1539,8 @@ const ALLOWED_ORIGINS = new Set([
 const INVENTORY_PUBLIC_FILES = new Map([
   ['/', 'index.html'],
   ['/reviews', 'reviews-admin.html'],
+  ['/social-manager', 'social-manager.html'],
+  ['/social-manager-ui.js', 'social-manager-ui.js'],
   ['/reviews-admin.js', 'reviews-admin.js'],
   ['/index.html', 'index.html'],
   ['/login.html', 'login.html'],
@@ -1739,6 +1751,25 @@ function buildSalesReport(transactions, options = {}) {
 
 app.use(setSecurityHeaders);
 app.use(setCorsHeaders);
+// Meta's webhook signature must be checked against raw bytes before JSON parsing.
+const { createInboxStore, registerMetaInbox } = require('./social-meta-inbox');
+let socialInboxDb, socialInboxCollection;
+const socialInboxStore = createInboxStore(() => {
+  if (!db || !isProductionRailwayEnvironment()) return null;
+  if (socialInboxDb !== db) {
+    socialInboxDb = db;
+    socialInboxCollection = db.collection('socialInboxMessages');
+  }
+  return socialInboxCollection;
+});
+registerMetaInbox(app, {
+  express,
+  enabled: req => process.env.SOCIAL_INBOX_ENABLED === 'true'
+    && isProductionRailwayEnvironment() && requestHost(req) === INVENTORY_HOST && Boolean(db),
+  store: socialInboxStore,
+  requireInventoryHost, requireAuth, requireAdmin,
+});
+
 app.use(express.json({ limit: '30mb' }));
 app.use((req, res, next) => {
   try {
@@ -2082,6 +2113,14 @@ function requireAdmin(req, res, next) {
   }
   next();
 }
+
+require('./social-manager').registerSocialManager(app, {
+  requireInventoryHost, requireAuth, requireAdmin,
+  getProducts: async () => publicProductsFromData(await dbGetProducts()),
+  isEnabled: req => process.env.SOCIAL_DRAFT_ENABLED === 'true'
+    && isProductionRailwayEnvironment() && !isRailwayPreviewHost(requestHost(req)),
+  rateAllowed: req => assistantRateAllowed(req, 'social-draft', 5),
+});
 
 registerReviews(app, {
   collection: () => db?.collection('customerReviews' + (!isProductionRailwayEnvironment() && previewCollectionSuffix() ? '__' + previewCollectionSuffix() : '')),
@@ -4634,6 +4673,9 @@ app.post('/api/save', requireInventoryHost, requireAuth, requireAdmin, async (re
 
 let fullBackupDownloadRunning = false;
 app.post('/api/backups/full/export', requireInventoryHost, requireAuth, requireAdmin, async (req, res) => {
+  if (!isProductionRailwayEnvironment() || requestHost(req) !== INVENTORY_HOST) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   if (!USE_MONGO || !mongoClient) {
     return res.status(503).json({ error: 'Full MongoDB backup is unavailable' });
   }

@@ -48,6 +48,7 @@ const NAVIGATION_GROUPS = [
     items: [
       { id: 'assistant-questions', label: 'Ассистент', icon: '✦', tab: 'assistant-questions', roles: ['admin'] },
       { id: 'visitor-activity', label: 'Посетители', icon: '◉', href: '/analytics', roles: ['admin'] },
+      { id: 'social-manager', label: 'AI Social Manager', icon: '✦', href: '/social-manager', roles: ['admin'] },
       { id: 'reviews', label: 'Отзывы', icon: '★', href: '/reviews', roles: ['admin'] },
       { id: 'mail-accounts', label: 'Почта', icon: '✉', tab: 'mail-accounts', roles: ['admin'] },
     ],

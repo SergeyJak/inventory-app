@@ -118,6 +118,8 @@ function waitForServer(proc) {
       ADMIN_HASH: bcrypt.hashSync(adminPassword, 4),
       ANDREY_HASH: bcrypt.hashSync(viewerPassword, 4),
       MONGODB_URI: '',
+      RAILWAY_ENVIRONMENT_NAME: 'inventory-app-pr-98',
+      PR_PREVIEW_MODE: 'inventory',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -147,7 +149,14 @@ function waitForServer(proc) {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.strictEqual(localAdminFull.res.status, 503, 'full download must fail closed without MongoDB');
+    assert.strictEqual(localAdminFull.res.status, 404, 'full download is only available on the production inventory host');
+
+    const previewAdminFull = await request('/api/backups/full/export', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}`,
+        'X-Forwarded-Host': 'inventory-app-pr-98.up.railway.app' },
+    });
+    assert.strictEqual(previewAdminFull.res.status, 404, 'preview admin must not enter the full export path');
 
     const exported = await request('/api/backups/export', {
       method: 'POST',
