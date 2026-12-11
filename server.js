@@ -1741,6 +1741,25 @@ function buildSalesReport(transactions, options = {}) {
 
 app.use(setSecurityHeaders);
 app.use(setCorsHeaders);
+// Meta's webhook signature must be checked against raw bytes before JSON parsing.
+const { createInboxStore, registerMetaInbox } = require('./social-meta-inbox');
+let socialInboxDb, socialInboxCollection;
+const socialInboxStore = createInboxStore(() => {
+  if (!db || !isProductionRailwayEnvironment()) return null;
+  if (socialInboxDb !== db) {
+    socialInboxDb = db;
+    socialInboxCollection = db.collection('socialInboxMessages');
+  }
+  return socialInboxCollection;
+});
+registerMetaInbox(app, {
+  express,
+  enabled: req => process.env.SOCIAL_INBOX_ENABLED === 'true'
+    && isProductionRailwayEnvironment() && requestHost(req) === INVENTORY_HOST && Boolean(db),
+  store: socialInboxStore,
+  requireInventoryHost, requireAuth, requireAdmin,
+});
+
 app.use(express.json({ limit: '30mb' }));
 app.use((req, res, next) => {
   try {
