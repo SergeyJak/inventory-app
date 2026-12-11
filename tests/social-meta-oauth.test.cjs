@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const env={SOCIAL_OAUTH_ENABLED:'true',SOCIAL_META_APP_ID:'123',SOCIAL_IG_CONFIG_ID:'456',SOCIAL_IG_ACCOUNT_ID:'789',SOCIAL_IG_BUSINESS_ID:'987',SOCIAL_IG_USERNAME:'shop.test',SOCIAL_IG_APP_SECRET:'fixture-secret-123456',SOCIAL_OAUTH_ENCRYPTION_KEY:'a'.repeat(64)};
 const c=config(env),token='fixture-access-token';
 const permissionFixture={is_valid:true,app_id:c.appId,scopes:['instagram_basic','instagram_manage_messages']};
-function provider(overrides={}){
+function provider(overrides={},cfg=c){
   return async(url,options)=>{
     const u=new URL(url);assert.equal(u.origin,'https://graph.facebook.com');assert.equal(options.redirect,'error');
     let body;
@@ -24,9 +24,10 @@ function provider(overrides={}){
       assert.equal(options.headers.Authorization,'Bearer '+token);
       assert.equal(u.searchParams.get('appsecret_proof'),crypto.createHmac('sha256',c.secret).update(token).digest('hex'));
       body=u.pathname.endsWith('/assigned_instagram_accounts')?
-        {data:[{id:c.accountId,username:c.username}]}:{client_business_id:c.businessId};
+        {data:[{id:cfg.accountId,username:cfg.username}]}:{client_business_id:c.businessId};
     }
-    return {ok:true,json:async()=>({...body,...(overrides[u.pathname]||{})})};
+    body={...body,...(overrides[u.pathname]||{})};
+    return {ok:true,json:async()=>body,text:async()=>JSON.stringify(body)};
   };
 }
 test('configuration fails closed and login uses fixed callback and code flow',()=>{
@@ -75,16 +76,51 @@ test('OAuth keeps only tokens issued for this app with messaging and no extra pr
   assert.equal(row.expiresAt.getTime(),expiry*1000);
 });
 
+test('Meta numeric account targets match exactly, including IDs above JS safe integer range',async()=>{
+  for(const id of ['789','9007199254740993','178414697590506451']){
+    const cfg={...c,accountId:id};
+    const rawProvider=rawId=>async(url,options)=>{
+      const response=await provider({},cfg)(url,options);
+      if(!new URL(url).pathname.endsWith('/debug_token')) return response;
+      const body=JSON.stringify({data:{...permissionFixture,
+        granular_scopes:[{scope:'instagram_manage_messages',target_ids:['NUMERIC_ID']}]}})
+        .replace('"NUMERIC_ID"',rawId);
+      return {...response,text:async()=>body,json:async()=>JSON.parse(body)};
+    };
+    const accepted=await exchangeAndVerify(cfg,'test-code',rawProvider(id));
+    assert.equal(accepted.accountId,id);
+    await assert.rejects(exchangeAndVerify(cfg,'test-code',rawProvider(String(BigInt(id)-1n))),/META_PERMISSION_MISMATCH/);
+  }
+});
+
 test('routes consume state once, bind browser cookie and never disclose token',async()=>{
   const routes=new Map(), app={};
   for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h);
-  const guard=()=>{}, states=new Map();let saved,attempt,requests=0,live=true;const settings={...env};
-  const collection=name=>name==='socialOAuthStates'?{
-    createIndex:async()=>{},insertOne:async(row)=>states.set(row._id,row),
-    deleteMany:async()=>states.clear(),
-    findOneAndDelete:async(q)=>{const row=states.get(q._id);if(!row||row.browser!==q.browser||row.scope!==q.scope||row.expiresAt<=q.expiresAt.$gt)return null;states.delete(q._id);return row;}
-  }:{updateOne:async(q,u)=>{attempt=u.$set.attempt;},replaceOne:async(q,row)=>{if(q.attempt!==attempt)return {matchedCount:0};saved=row;attempt=null;return {matchedCount:1};},deleteOne:async()=>{saved=attempt=null;},findOne:async()=>saved?{username:saved.username,accountId:saved.accountId,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:null};
-  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(...a)=>{requests++;return provider()(...a);}});
+  const guard=()=>{};let saved,attempt,pending,requests=0,live=true;const settings={...env};
+  let holdNextStateWrite,holdNextProviderRequest;
+  const collection=name=>{
+    assert.equal(name,'socialOAuthCredentials');
+    return {
+      updateOne:async(q,u)=>{
+        attempt=u.$set.attempt;pending=u.$set.pending;
+        const wait=holdNextStateWrite;holdNextStateWrite=null;
+        await wait?.();
+      },
+      findOneAndUpdate:async(q,u)=>{
+        assert.deepEqual(u,{$unset:{pending:''}});
+        if(!pending||q.attempt!==attempt||pending.browser!==q['pending.browser']||
+            pending.scope!==q['pending.scope']||pending.expiresAt<=q['pending.expiresAt'].$gt)return null;
+        pending=null;return {_id:'instagram'};
+      },
+      replaceOne:async(q,row)=>{
+        if(q.attempt!==attempt)return {matchedCount:0};
+        saved=row;attempt=pending=null;return {matchedCount:1};
+      },
+      deleteOne:async()=>{saved=attempt=pending=null;},
+      findOne:async()=>saved?{username:saved.username,accountId:saved.accountId,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:null,
+    };
+  };
+  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(...a)=>{requests++;const wait=holdNextProviderRequest;holdNextProviderRequest=null;await wait?.();return provider()(...a);}});
   const response=()=>({code:200,set(){return this;},status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},cookie(k,v,o){this.cookieValue=v;this.cookieName=k;assert.equal(o.httpOnly,true);assert.equal(o.secure,true);assert.equal(o.sameSite,'lax');},clearCookie(k){this.clearedCookie=k;},json(v){this.body=v;return this;},redirect(n,p){this.code=n;this.path=p;return this;}});
   const start=routes.get('post /api/admin/social/oauth/start');
   assert.deepEqual(start.slice(0,3),[guard,guard,guard]);
@@ -101,20 +137,35 @@ test('routes consume state once, bind browser cookie and never disclose token',a
   assert.equal(res.body.authorized,true);assert.ok(!JSON.stringify(res.body).includes('ciphertext'));
 
   const first=response(),second=response();
-  await start.at(-1)({user:{}},first);await start.at(-1)({user:{}},second);
+  const firstStored=Promise.withResolvers(), releaseFirst=Promise.withResolvers();
+  holdNextStateWrite=async()=>{firstStored.resolve();await releaseFirst.promise;};
+  const firstStart=start.at(-1)({user:{}},first);
+  await firstStored.promise;
+  await start.at(-1)({user:{}},second);
+  releaseFirst.resolve();await firstStart;
   assert.notEqual(first.cookieName,second.cookieName,'separate browser cookies for attempts in two tabs');
   const queryFor=r=>({state:new URL(r.body.url).searchParams.get('state'),code:'test-code'});
   const header=[first,second].map(r=>r.cookieName+'='+r.cookieValue).join('; ');
   res=response();await callback({query:queryFor(first),headers:{cookie:header}},res);
-  assert.match(res.path,/invalid$/);assert.notEqual(res.clearedCookie,second.cookieName);
+  assert.match(res.path,/invalid$/);assert.notEqual(res.clearedCookie,second.cookieName);assert.equal(requests,4);
   res=response();await callback({query:queryFor(second),headers:{cookie:second.cookieName+'='+second.cookieValue}},res);
   assert.match(res.path,/saved$/);
+  const exchanging=response();await start.at(-1)({user:{}},exchanging);
+  const exchangeStarted=Promise.withResolvers(),releaseExchange=Promise.withResolvers();
+  holdNextProviderRequest=async()=>{exchangeStarted.resolve();await releaseExchange.promise;};
+  const exchangeResponse=response();
+  const exchange=callback({query:queryFor(exchanging),headers:{cookie:exchanging.cookieName+'='+exchanging.cookieValue}},exchangeResponse);
+  await exchangeStarted.promise;
+  const pendingRemoval=response();await start.at(-1)({user:{}},pendingRemoval);
+  assert.ok(pending);
   settings.SOCIAL_OAUTH_ENABLED='false';
   const status=routes.get('get /api/admin/social/oauth/status').at(-1);
   res=response();await status({},res);
   assert.deepEqual(res.body,{enabled:false,authorized:false,canRemove:true});
   res=response();await routes.get('delete /api/admin/social/oauth/connection').at(-1)({},res);
-  assert.equal(res.body.removed,true);assert.equal(saved,null);
+  assert.equal(res.body.removed,true);assert.equal(saved,null);assert.equal(pending,null);
+  releaseExchange.resolve();await exchange;
+  assert.match(exchangeResponse.path,/invalid$/);assert.equal(saved,null);
   live=false;
   res=response();await status({},res);assert.equal(res.body.canRemove,false);
 });
