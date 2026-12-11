@@ -469,6 +469,16 @@ async function migrateEmbeddedFinanceToStandalone() {
 }
 
 // ── STORAGE ABSTRACTION ──────────────────────────────────────
+async function dbGetProducts() {
+  if (USE_MONGO) {
+    return db.collection(dataCollectionName('products')).find({}, { projection: {
+      _id: 0, id: 1, productType: 1, color: 1, sellPrice: 1, stock: 1, buyPrice: 1, lots: 1
+    } }).toArray();
+  }
+  recoverPendingDataWrite();
+  return JSON.parse(fs.readFileSync(FILES.products, 'utf8'));
+}
+
 async function dbGetAll() {
   if (USE_MONGO) {
     const [products, transactions, andreyReturns, subAccounts, hostSubscriptions] = await Promise.all([
@@ -2106,7 +2116,7 @@ function requireAdmin(req, res, next) {
 
 require('./social-manager').registerSocialManager(app, {
   requireInventoryHost, requireAuth, requireAdmin,
-  getProducts: async () => publicProductsFromData((await dbGetAll()).products),
+  getProducts: async () => publicProductsFromData(await dbGetProducts()),
   isEnabled: req => process.env.SOCIAL_DRAFT_ENABLED === 'true'
     && isProductionRailwayEnvironment() && !isRailwayPreviewHost(requestHost(req)),
   rateAllowed: req => assistantRateAllowed(req, 'social-draft', 5),

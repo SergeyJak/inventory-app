@@ -16,31 +16,43 @@
     if (!res.ok) throw new Error(res.status === 429 ? 'Лимит запросов. Попробуйте позже.' : 'Запрос не выполнен (' + res.status + ')');
     return res.json();
   }
-  let inboxBusy = false;
+  let inboxBusy = false, inboxCursor = null;
+  const inboxGroups = new Map(), inboxIds = new Set();
+  const more = $('social-inbox-more'), refresh = $('social-inbox-refresh');
+  function lockInbox(value) {
+    inboxBusy = value;
+    more.disabled = refresh.disabled = value;
+  }
   function node(tag, value) {
     const element = document.createElement(tag);
     element.textContent = value;
     return element;
   }
-  async function loadInbox() {
-    if (inboxBusy) return;
-    inboxBusy = true; $('social-inbox-refresh').disabled = true;
+  async function loadInbox(append = false) {
+    if (inboxBusy || (append && !inboxCursor)) return;
+    lockInbox(true);
     const status = $('social-inbox-status'), list = $('social-inbox-list');
     status.textContent = 'Загрузка…';
-    list.replaceChildren();
+    if (!append) {
+      inboxCursor = null; more.hidden = true;
+      inboxGroups.clear(); inboxIds.clear(); list.replaceChildren();
+    }
     try {
-      const result = await request('/api/admin/social/inbox');
+      const result = await request('/api/admin/social/inbox' +
+        (append ? '?cursor=' + encodeURIComponent(inboxCursor) : ''));
       const channels = result.configuredChannels || [];
       $('social-meta-state').textContent = channels.length
         ? 'Настроены webhook: ' + channels.join(', ') + '. Реальная подписка Meta не подтверждена.'
         : 'Webhook Meta не настроены или отключены.';
       if (!result.enabled || !channels.length) {
+        inboxCursor = null; more.hidden = true;
+        inboxGroups.clear(); inboxIds.clear(); list.replaceChildren();
         status.textContent = 'Получение сообщений отключено или не настроено.'; return;
       }
-      status.textContent = result.messages.length ? 'Показано сообщений: ' + result.messages.length : 'Новых текстовых сообщений пока нет.';
-      const groups = new Map();
       for (const message of result.messages) {
-        if (!groups.has(message.conversation)) {
+        if (inboxIds.has(message._id)) continue;
+        inboxIds.add(message._id);
+        if (!inboxGroups.has(message.conversation)) {
           const article = node('article', '');
           article.className = 'social-message';
           const title = node('strong', (message.channel === 'facebook' ? 'Facebook' : 'Instagram') + ' · Диалог ' + message.conversation.slice(0, 10));
@@ -48,25 +60,28 @@
           remove.type = 'button';
           remove.onclick = async () => {
             if (inboxBusy || !confirm('Удалить сохранённые сообщения этого диалога из HeySmart? В Meta переписка останется.')) return;
-            inboxBusy = true; remove.disabled = true; $('social-inbox-refresh').disabled = true;
+            lockInbox(true); remove.disabled = true;
             try {
               await request('/api/admin/social/inbox/' + encodeURIComponent(message.conversation), { method: 'DELETE' });
-              inboxBusy = false; await loadInbox();
             } catch (error) {
-              status.textContent = error.message;
-            } finally { inboxBusy = false; remove.disabled = false; $('social-inbox-refresh').disabled = false; }
+              status.textContent = error.message; return;
+            } finally { lockInbox(false); remove.disabled = false; }
+            await loadInbox();
           };
           const body = node('div', '');
           article.append(title, body, remove); list.append(article);
-          groups.set(message.conversation, body);
+          inboxGroups.set(message.conversation, body);
         }
-        const body = groups.get(message.conversation);
+        const body = inboxGroups.get(message.conversation);
         body.append(node('p', message.text), node('small', new Date(message.timestamp).toLocaleString('ru-LV', { timeZone: 'Europe/Riga' })));
       }
+      inboxCursor = result.nextCursor || null; more.hidden = !inboxCursor;
+      status.textContent = inboxIds.size ? 'Показано сообщений: ' + inboxIds.size : 'Новых текстовых сообщений пока нет.';
     } catch (error) { status.textContent = error.message; }
-    finally { inboxBusy = false; $('social-inbox-refresh').disabled = false; }
+    finally { lockInbox(false); }
   }
-  $('social-inbox-refresh').addEventListener('click', loadInbox);
+  refresh.addEventListener('click', () => loadInbox());
+  more.addEventListener('click', () => loadInbox(true));
   function refreshControls() {
     $('social-generate').disabled = !enabled || busy;
     document.querySelectorAll('[data-section]').forEach(button => { button.disabled = busy; });

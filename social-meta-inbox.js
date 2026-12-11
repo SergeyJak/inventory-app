@@ -4,6 +4,21 @@ const crypto = require('node:crypto');
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PATH = '/api/webhooks/meta/:channel';
 const CHANNELS = ['facebook', 'instagram'];
+const PAGE_SIZE = 50;
+function encodeInboxCursor(row) {
+  return Buffer.from(JSON.stringify([row.timestamp.toISOString(),row._id])).toString('base64url');
+}
+function decodeInboxCursor(raw) {
+  if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(raw)) return null;
+  try {
+    const value = JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
+    if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'string' ||
+        typeof value[1] !== 'string' || !/^[0-9a-f]{64}$/.test(value[1])) return null;
+    const timestamp = new Date(value[0]);
+    if (timestamp.toISOString() !== value[0]) return null;
+    return {timestamp,id:value[1]};
+  } catch { return null; }
+}
 const isId = value => typeof value === 'string' && /^[0-9]{1,40}$/.test(value);
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 function configFor(env, channel) {
@@ -82,20 +97,26 @@ function createInboxStore(collectionProvider) {
         }
       }
     },
-    async list(accounts, now = new Date()) {
-      if (!accounts.length) return [];
+    async list(accounts, now = new Date(), cursor = null) {
+      if (!accounts.length) return {messages:[],nextCursor:null};
       const c = await ready();
       const filter = { $or: accounts, expiresAt: { $gt: now }, deleted: { $ne: true } };
-      return c.find(filter, { projection: { _id: 1, channel: 1, conversation: 1, text: 1, timestamp: 1 } })
-        .sort({ timestamp: -1, _id: -1 }).limit(50).toArray();
+      if (cursor) filter.$and = [{ $or: [
+        { timestamp: { $lt: cursor.timestamp } },
+        { timestamp: cursor.timestamp, _id: { $lt: cursor.id } }
+      ] }];
+      const rows = await c.find(filter, { projection: { _id: 1, channel: 1, conversation: 1, text: 1, timestamp: 1 } })
+        .sort({ timestamp: -1, _id: -1 }).limit(PAGE_SIZE + 1).toArray();
+      const messages = rows.slice(0,PAGE_SIZE);
+      return {messages,nextCursor:rows.length > PAGE_SIZE ? encodeInboxCursor(messages.at(-1)) : null};
     },
     async removeConversation(accounts, conversation) {
       if (!accounts.length) return 0;
       const c = await ready();
-      // Erase customer text and sender ID; keep only deduplication metadata until TTL.
+      // Retain only the delivery hash, expiry and internal deletion marker.
       // A retry of an already processed webhook cannot resurrect erased text.
       const result = await c.updateMany({ $or: accounts, conversation, deleted: { $ne: true } },
-        { $unset: { text: '', sender: '' }, $set: { deleted: true } });
+        { $unset: { text: '', sender: '', conversation: '', timestamp: '', channel: '', accountId: '' }, $set: { deleted: true } });
       return result.modifiedCount;
     },
   };
@@ -135,9 +156,14 @@ function registerMetaInbox(app, { express, env = process.env, enabled, store, re
   });
   const guards = [requireInventoryHost, requireAuth, requireAdmin, noCache];
   app.get('/api/admin/social/inbox', ...guards, async (req, res) => {
-    if (!available(req)) return res.json({ enabled: false, messages: [] });
+    if (!available(req)) return res.json({ enabled: false, messages: [], nextCursor: null });
+    const raw = req.query.cursor;
+    const cursor = raw === undefined ? null : decodeInboxCursor(raw);
+    if (raw !== undefined && !cursor) return res.status(400).json({error:'Invalid inbox cursor'});
     try {
-      return res.json({ enabled: true, configuredChannels: accounts().map(a => a.channel), messages: await store.list(accounts()) });
+      const scopedAccounts = accounts();
+      return res.json({ enabled: true, configuredChannels: scopedAccounts.map(a => a.channel),
+        ...await store.list(scopedAccounts, new Date(), cursor) });
     } catch { return res.status(503).json({ error: 'Inbox unavailable' }); }
   });
   app.delete('/api/admin/social/inbox/:conversation', ...guards, async (req, res) => {
@@ -148,4 +174,4 @@ function registerMetaInbox(app, { express, env = process.env, enabled, store, re
     } catch { return res.sendStatus(503); }
   });
 }
-module.exports = { configFor, verifySignature, normalizeEvents, createInboxStore, registerMetaInbox };
+module.exports = { configFor, verifySignature, normalizeEvents, createInboxStore, registerMetaInbox, decodeInboxCursor };

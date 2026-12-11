@@ -46,8 +46,8 @@ test('store uses TTL, stable upsert, scoped list and erasure with dedup tombston
   const collection={
     createIndex:async (...args)=>indexes.push(args),
     updateOne:async (q,update,opts)=>{assert.equal(opts.upsert,true);if(!saved.has(q._id))saved.set(q._id,{...update.$setOnInsert});},
-    find:(q,opts)=>{filter=q;projection=opts.projection;return {sort(){return this;},limit(n){assert.equal(n,50);return this;},async toArray(){return [];}};},
-    updateMany:async (q,u)=>{deletion=q; for(const row of saved.values())if(row.conversation===q.conversation){delete row.text;delete row.sender;row.deleted=u.$set.deleted;}return {modifiedCount:1};},
+    find:(q,opts)=>{filter=q;projection=opts.projection;return {sort(){return this;},limit(n){assert.equal(n,51);return this;},async toArray(){return [];}};},
+    updateMany:async (q,u)=>{deletion=q; for(const row of saved.values())if(row.conversation===q.conversation){for(const key of Object.keys(u.$unset))delete row[key];Object.assign(row,u.$set);}return {modifiedCount:1};},
   };
   const store=createInboxStore(()=>collection), rows=normalizeEvents(payload(),'facebook',accountId,now);
   await store.insert(rows);await store.insert(rows);
@@ -55,7 +55,7 @@ test('store uses TTL, stable upsert, scoped list and erasure with dedup tombston
   const scope=[{channel:'facebook',accountId}];
   await store.list(scope,new Date(now));assert.deepEqual(filter.$or,scope);assert.deepEqual(filter.deleted,{$ne:true});assert.equal(projection.sender,undefined);
   await store.removeConversation(scope,rows[0].conversation);assert.deepEqual(deletion.$or,scope);
-  await store.insert(rows);assert.equal(saved.get(rows[0]._id).text,undefined);assert.equal(saved.get(rows[0]._id).deleted,true);
+  await store.insert(rows);assert.deepEqual(saved.get(rows[0]._id),{_id:rows[0]._id,expiresAt:rows[0].expiresAt,deleted:true});
 });
 test('route wiring is admin-only for inbox and raw-parser before global JSON middleware', async () => {
   const routes=new Map(), app={get:(p,...h)=>routes.set('GET '+p,h),post:(p,...h)=>routes.set('POST '+p,h),delete:(p,...h)=>routes.set('DELETE '+p,h)};
@@ -72,4 +72,27 @@ test('route wiring is admin-only for inbox and raw-parser before global JSON mid
   const server=fs.readFileSync(require.resolve('../server.js'),'utf8');
   assert.ok(server.indexOf('registerMetaInbox(app,')<server.indexOf("app.use(express.json({ limit: '30mb' }))"));
   assert.match(server,/SOCIAL_INBOX_ENABLED === 'true'[\s\S]*?isProductionRailwayEnvironment\(\) && requestHost\(req\) === INVENTORY_HOST/);
+});
+
+test('cursor paginates equal timestamps and rejects malformed tokens', async () => {
+  const {decodeInboxCursor}=require('../social-meta-inbox');
+  const scope=[{channel:'facebook',accountId}];
+  const rows=Array.from({length:51},(_,i)=>({_id:(99-i).toString(16).padStart(64,'0'),timestamp:new Date(now)}));
+  let queries=[];
+  const collection={createIndex:async()=>{},find(q){
+    queries.push(q);
+    const batch=q.$and ? rows.filter(x=>x._id<q.$and[0].$or[1]._id.$lt) : rows;
+    return {sort(value){assert.deepEqual(value,{timestamp:-1,_id:-1});return this;},
+      limit(size){assert.equal(size,51);return this;},toArray:async()=>batch};
+  }};
+  const store=createInboxStore(()=>collection);
+  const a=await store.list(scope,new Date(now));
+  assert.equal(a.messages.length,50);
+  const cursor=decodeInboxCursor(a.nextCursor);
+  assert.deepEqual(cursor,{timestamp:new Date(now),id:rows[49]._id});
+  const b=await store.list(scope,new Date(now),cursor);
+  assert.deepEqual(b,{messages:[rows[50]],nextCursor:null});
+  assert.deepEqual(queries[1].$or,scope);
+  assert.equal(decodeInboxCursor('bad'),null);
+  assert.equal(decodeInboxCursor([a.nextCursor]),null);
 });
