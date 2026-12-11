@@ -133,6 +133,37 @@ async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch)
   }
   return unknown;
 }
+async function activateInstagramSubscription(c,credential,fetchImpl=globalThis.fetch) {
+  // Read before writing; never overwrite existing unrelated fields or ambiguous subscription.
+  const current=await getInstagramSubscription(c,credential,fetchImpl);
+  if(current.messagesSubscribed===true) return current;
+  if(current.messagesSubscribed!==false || !Array.isArray(current.fields)) throw new Error('META_SUBSCRIPTION_UNKNOWN');
+  if(current.fields.length!==0) throw new Error('META_SUBSCRIPTION_OTHER_FIELDS');
+  const token=decryptToken(credential.token,c);
+  const proof=crypto.createHmac('sha256',c.secret).update(token).digest('hex');
+  const endpoint=new URL(GRAPH+'/'+CONFIRMED_INSTAGRAM_ACCOUNT_ID+'/subscribed_apps');
+  endpoint.searchParams.set('appsecret_proof',proof);
+  let response;
+  try {
+    response=await fetchImpl(endpoint.toString(),{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+      headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({subscribed_fields:'messages'}).toString()});
+  } catch {throw new Error('META_ACTIVATION_UNCONFIRMED');}
+  let data;
+  try {data=parseExactMetaJson(await response.text());}
+  catch {throw new Error('META_ACTIVATION_UNCONFIRMED');}
+  if(!response.ok || data?.error) {
+    const code=metaDiagnostic(data?.error);
+    throw new Error(code==='META_API_UNAVAILABLE'?'META_ACTIVATION_UNCONFIRMED':code);
+  }
+  if(data?.success!==true) throw new Error('META_ACTIVATION_UNCONFIRMED');
+  // Never retry a write automatically; POST success is not proof of subscription.
+  let verified;
+  try {verified=await getInstagramSubscription(c,credential,fetchImpl);}
+  catch {throw new Error('META_ACTIVATION_UNCONFIRMED');}
+  if(verified.appPresent!==true || verified.messagesSubscribed!==true) throw new Error('META_ACTIVATION_UNCONFIRMED');
+  return verified;
+}
 async function graphJson(fetchImpl,url,token,{preserveIds=false}={}) {
   const res = await fetchImpl(url.toString(), {method:'GET', redirect:'error', signal:AbortSignal.timeout(12000),
     headers:token ? {Authorization:'Bearer '+token,Accept:'application/json'} : {Accept:'application/json'}});
@@ -205,11 +236,19 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       return res.json({enabled:true,authorized,canRemove,connection:authorized?row:null});
     } catch {return res.status(503).json({error:'OAuth status unavailable'});}
   });
-  app.get('/api/admin/social/oauth/subscription',...guards,headers,async(req,res)=>{
+  let activationBusy=false;
+  const subscriptionHandler=activate=>async(req,res)=>{
+    if(activate && req.body?.confirm!=='messages') return res.status(400).json({code:'META_ACTIVATION_CONFIRM_REQUIRED'});
+    if(activate && (env.SOCIAL_WEBHOOK_VERIFY_ENABLED!=='true' ||
+        typeof env.SOCIAL_IG_VERIFY_TOKEN!=='string' || env.SOCIAL_IG_VERIFY_TOKEN.length<16)) {
+      return res.status(409).json({code:'META_WEBHOOK_NOT_CONFIGURED'});
+    }
     const c=enabled(req);
     if(!c) return res.status(503).json({code:'OAUTH_DISABLED_OR_NOT_CONFIGURED'});
     if(c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID) return res.status(409).json({code:'META_ACCOUNT_MISMATCH'});
     if(!rateAllowed(req)) return res.status(429).json({code:'RATE_LIMITED'});
+    if(activate && activationBusy) return res.status(409).json({code:'META_ACTIVATION_BUSY'});
+    if(activate) activationBusy=true;
     try {
       const credential=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
         {projection:{_id:0,scope:1,appId:1,accountId:1,token:1,savedAt:1,expiresAt:1}});
@@ -217,16 +256,19 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
           (credential.expiresAt && credential.expiresAt<=new Date())) {
         return res.status(409).json({code:'INSTAGRAM_NOT_CONNECTED'});
       }
-      const result=await getInstagramSubscription(c,credential,fetchImpl);
+      const result=await (activate?activateInstagramSubscription:getInstagramSubscription)(c,credential,fetchImpl);
       return res.json(result);
     } catch(error) {
       const safeCodes=new Set(['META_ACCOUNT_MISMATCH','META_TOKEN_DECRYPT_FAILED','META_TOKEN_INVALID',
-        'META_PERMISSION_DENIED','META_RATE_LIMITED','META_REQUEST_REJECTED','META_TIMEOUT','META_API_UNAVAILABLE','META_INVALID_RESPONSE']);
+        'META_PERMISSION_DENIED','META_RATE_LIMITED','META_REQUEST_REJECTED','META_TIMEOUT','META_API_UNAVAILABLE','META_INVALID_RESPONSE',
+        'META_SUBSCRIPTION_UNKNOWN','META_SUBSCRIPTION_OTHER_FIELDS','META_ACTIVATION_UNCONFIRMED']);
       const code=safeCodes.has(error?.message)?error.message:'META_API_UNAVAILABLE';
-      const status=code==='META_ACCOUNT_MISMATCH'?409:502;
+      const status=['META_ACCOUNT_MISMATCH','META_SUBSCRIPTION_UNKNOWN','META_SUBSCRIPTION_OTHER_FIELDS'].includes(code)?409:502;
       return res.status(status).json({code});
-    }
-  });
+    } finally {if(activate) activationBusy=false;}
+  };
+  app.get('/api/admin/social/oauth/subscription',...guards,headers,subscriptionHandler(false));
+  app.post('/api/admin/social/oauth/subscription',...guards,headers,subscriptionHandler(true));
   app.post('/api/admin/social/oauth/start',...guards,headers,async(req,res)=>{
     const c=enabled(req);
     if(!c) return res.status(503).json({error:'OAuth disabled or not configured'});
@@ -276,4 +318,4 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
     } catch {return res.status(503).json({error:'OAuth removal unavailable'});}
   });
 }
-module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,decryptToken,getInstagramSubscription,exchangeAndVerify,registerMetaOAuth};
+module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,decryptToken,getInstagramSubscription,activateInstagramSubscription,exchangeAndVerify,registerMetaOAuth};
