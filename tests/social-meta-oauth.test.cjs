@@ -53,11 +53,11 @@ test('exchange verifies actual account and business and encrypts access token',a
 test('routes consume state once, bind browser cookie and never disclose token',async()=>{
   const routes=new Map(), app={};
   for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h);
-  const guard=()=>{}, states=new Map();let saved,requests=0,live=true;
+  const guard=()=>{}, states=new Map();let saved,attempt,requests=0,live=true;
   const collection=name=>name==='socialOAuthStates'?{
     createIndex:async()=>{},insertOne:async(row)=>states.set(row._id,row),
     findOneAndDelete:async(q)=>{const row=states.get(q._id);if(!row||row.browser!==q.browser||row.scope!==q.scope||row.expiresAt<=q.expiresAt.$gt)return null;states.delete(q._id);return row;}
-  }:{replaceOne:async(q,row)=>{saved=row;},findOne:async()=>saved?{username:saved.username,accountId:saved.accountId,expiresAt:saved.expiresAt}:null};
+  }:{updateOne:async(q,u)=>{attempt=u.$set.attempt;},replaceOne:async(q,row)=>{if(q.attempt!==attempt)return {matchedCount:0};saved=row;attempt=null;return {matchedCount:1};},findOne:async()=>saved?{username:saved.username,accountId:saved.accountId,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:null};
   registerMetaOAuth(app,{env,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(...a)=>{requests++;return provider()(...a);}});
   const response=()=>({code:200,set(){return this;},status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},cookie(k,v,o){this.cookieValue=v;assert.equal(o.httpOnly,true);assert.equal(o.secure,true);assert.equal(o.sameSite,'lax');},clearCookie(){},json(v){this.body=v;return this;},redirect(n,p){this.code=n;this.path=p;return this;}});
   const start=routes.get('post /api/admin/social/oauth/start');
