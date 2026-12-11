@@ -85,15 +85,18 @@ function createInboxStore(collectionProvider) {
     async list(accounts, now = new Date()) {
       if (!accounts.length) return [];
       const c = await ready();
-      const filter = { $or: accounts, expiresAt: { $gt: now } };
+      const filter = { $or: accounts, expiresAt: { $gt: now }, deleted: { $ne: true } };
       return c.find(filter, { projection: { _id: 1, channel: 1, conversation: 1, text: 1, timestamp: 1 } })
         .sort({ timestamp: -1, _id: -1 }).limit(50).toArray();
     },
     async removeConversation(accounts, conversation) {
       if (!accounts.length) return 0;
       const c = await ready();
-      const result = await c.deleteMany({ $or: accounts, conversation });
-      return result.deletedCount;
+      // Erase customer text and sender ID; keep only deduplication metadata until TTL.
+      // A retry of an already processed webhook cannot resurrect erased text.
+      const result = await c.updateMany({ $or: accounts, conversation, deleted: { $ne: true } },
+        { $unset: { text: '', sender: '' }, $set: { deleted: true } });
+      return result.modifiedCount;
     },
   };
 }
