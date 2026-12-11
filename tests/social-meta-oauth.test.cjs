@@ -533,3 +533,33 @@ test('subscription structural diagnostics contain no provider values, cursor URL
   const output=JSON.stringify(pages);
   for(const secret of [token,'private-name','secret-cursor','example.invalid',c.appId]) assert.ok(!output.includes(secret));
 });
+
+test('Unified Login app_id response confirms messages without repeating activation',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  const calls=[];
+  const fetcher=async(_,options)=>{
+    calls.push(options.method);
+    assert.equal(options.method,'GET');
+    return metaResponse({data:[{app_id:c.appId,subscribed_fields:['messages']}]});
+  };
+  const expected={status:'subscribed',accountId:c.accountId,appPresent:true,fields:['messages'],messagesSubscribed:true};
+  assert.deepEqual(await getInstagramSubscription(c,credential,fetcher,{requireComplete:true}),expected);
+  assert.deepEqual(await activateInstagramSubscription(c,credential,fetcher),expected);
+  assert.deepEqual(calls,['GET','GET']);
+});
+
+test('subscription app_id and legacy id must agree when both present',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  for(const item of [{app_id:c.appId,id:'999'},{app_id:c.appId,id:null},{id:c.appId,app_id:'invalid'}]){
+    const fetcher=async(_,options)=>{
+      assert.equal(options.method,'GET');
+      return metaResponse({data:[{...item,subscribed_fields:['messages']}]});
+    };
+    assert.equal((await getInstagramSubscription(c,credential,fetcher,{requireComplete:true})).status,'unknown');
+    await assert.rejects(activateInstagramSubscription(c,credential,fetcher),/META_SUBSCRIPTION_UNKNOWN/);
+  }
+  const both=await getInstagramSubscription(c,credential,async()=>metaResponse({data:[{id:c.appId,app_id:c.appId,subscribed_fields:['messages']}]}),{requireComplete:true});
+  assert.equal(both.messagesSubscribed,true);
+  const other=await getInstagramSubscription(c,credential,async()=>metaResponse({data:[{app_id:'999',subscribed_fields:['messages']}]}),{requireComplete:true});
+  assert.equal(other.appPresent,false);
+});
