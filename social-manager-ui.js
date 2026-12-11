@@ -18,11 +18,16 @@
       if (result.code === 'INBOX_SCOPE_CHANGED') {
         throw Object.assign(new Error('Аккаунты Meta изменились.'), {code:result.code});
       }
+      throw Object.assign(new Error('Запрос не выполнен (' + res.status + ')'), {code:result.code});
     }
-    if (!res.ok) throw new Error(res.status === 429 ? 'Лимит запросов. Попробуйте позже.' : 'Запрос не выполнен (' + res.status + ')');
+    if (!res.ok) {
+      const result = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(res.status === 429 ? 'Лимит запросов. Попробуйте позже.' : 'Запрос не выполнен (' + res.status + ')'), {code:result.code});
+    }
     return res.json();
   }
   const oauthStatus = $('social-oauth-status'), oauthConnect = $('social-oauth-connect'), oauthRemove = $('social-oauth-remove');
+  const igSubscriptionCheck = $('social-ig-subscription-check'), igSubscriptionStatus = $('social-ig-subscription-status');
   const oauthResult = new URLSearchParams(location.search).get('meta_oauth');
   const oauthMessages = {saved:'Токен сохранён. Получение сообщений ещё не проверено.',invalid:'Сессия подключения истекла или недействительна.',cancelled:'Подключение отменено.',asset_mismatch:'Meta вернула другой бизнес-портфель или аккаунт. Проверьте настройки.',permission_mismatch:'Meta не выдала нужные права или выдала лишние. Проверьте конфигурацию подключения.',failed:'Не удалось получить или проверить токен.'};
   if (oauthResult) history.replaceState(null,'',location.pathname);
@@ -30,6 +35,7 @@
   function updateOAuthControls(pending = false) {
     oauthConnect.disabled = pending || oauthCapabilities.enabled !== true;
     oauthRemove.disabled = pending || oauthCapabilities.canRemove !== true;
+    igSubscriptionCheck.disabled = pending || oauthCapabilities.authorized !== true;
   }
   async function loadOAuth() {
     try {
@@ -53,6 +59,35 @@
     updateOAuthControls(true);
     try{await request('/api/admin/social/oauth/connection',{method:'DELETE'});location.replace('/social-manager');}
     catch(error){oauthStatus.textContent=error.message;updateOAuthControls();}
+  });
+  const igSubscriptionErrors = {
+    OAUTH_DISABLED_OR_NOT_CONFIGURED:'Проверка Meta отключена или не настроена.',
+    INSTAGRAM_NOT_CONNECTED:'Нет действующего сохранённого подключения Instagram. Сначала подключите аккаунт.',
+    META_ACCOUNT_MISMATCH:'Проверка остановлена: серверная настройка не совпадает с подтверждённым Instagram Graph Account ID.',
+    META_TOKEN_DECRYPT_FAILED:'Не удалось безопасно прочитать сохранённое подключение. Переподключите Instagram.',
+    META_TOKEN_INVALID:'Meta отклонила access token. Переподключите Instagram.',
+    META_PERMISSION_DENIED:'У приложения нет нужного доступа к подпискам Instagram. Проверьте разрешения Meta.',
+    META_RATE_LIMITED:'Meta временно ограничила запросы. Повторите проверку позже.',
+    META_REQUEST_REJECTED:'Meta отклонила запрос. Проверьте Graph Account ID и конфигурацию приложения.',
+    META_TIMEOUT:'Meta не ответила вовремя. Повторите проверку позже.',
+    META_API_UNAVAILABLE:'Не удалось получить безопасный ответ от Meta. Проверьте подключение и повторите попытку.',
+    META_INVALID_RESPONSE:'Meta вернула ответ в неожиданном формате.',
+    RATE_LIMITED:'Слишком много проверок. Повторите позже.',
+  };
+  igSubscriptionCheck.addEventListener('click',async()=>{
+    igSubscriptionCheck.disabled=true;
+    igSubscriptionStatus.textContent='Проверяем подписку Instagram в Meta…';
+    try {
+      const result=await request('/api/admin/social/oauth/subscription');
+      const fields=Array.isArray(result.fields)?result.fields:[];
+      igSubscriptionStatus.textContent='Instagram Graph ID '+result.accountId+': '+
+        (result.status==='subscribed'?'подписка приложения есть':'подписки приложения нет')+'. '+
+        'Наше приложение: '+(result.appPresent?'найдено':'не найдено')+'. '+
+        'Поле messages: '+(result.messagesSubscribed?'подписано':'не подписано')+'. '+
+        'Поля: '+(fields.length?fields.join(', '):'нет')+'. Получение сообщений этим действием не включается.';
+    } catch(error) {
+      igSubscriptionStatus.textContent=igSubscriptionErrors[error.code]||error.message;
+    } finally {igSubscriptionCheck.disabled=oauthCapabilities.authorized!==true;}
   });
   let inboxBusy = false, inboxCursor = null;
   const inboxGroups = new Map(), inboxIds = new Set();
@@ -184,3 +219,4 @@
     }
   })();
 })();
+

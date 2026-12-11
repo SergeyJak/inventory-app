@@ -2,10 +2,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,exchangeAndVerify,registerMetaOAuth}=require('../social-meta-oauth');
+const {CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,getInstagramSubscription,exchangeAndVerify,registerMetaOAuth}=require('../social-meta-oauth');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const env={SOCIAL_OAUTH_ENABLED:'true',SOCIAL_META_APP_ID:'123',SOCIAL_IG_CONFIG_ID:'456',SOCIAL_IG_ACCOUNT_ID:'789',SOCIAL_IG_BUSINESS_ID:'987',SOCIAL_IG_USERNAME:'shop.test',SOCIAL_IG_APP_SECRET:'fixture-secret-123456',SOCIAL_OAUTH_ENCRYPTION_KEY:'a'.repeat(64)};
+const env={SOCIAL_OAUTH_ENABLED:'true',SOCIAL_META_APP_ID:'123',SOCIAL_IG_CONFIG_ID:'456',SOCIAL_IG_ACCOUNT_ID:'17841469759050645',SOCIAL_IG_BUSINESS_ID:'987',SOCIAL_IG_USERNAME:'shop.test',SOCIAL_IG_APP_SECRET:'fixture-secret-123456',SOCIAL_OAUTH_ENCRYPTION_KEY:'a'.repeat(64)};
 const c=config(env),token='fixture-access-token';
 const permissionFixture={is_valid:true,app_id:c.appId,scopes:['instagram_basic','instagram_manage_messages']};
 function provider(overrides={},cfg=c){
@@ -93,10 +93,38 @@ test('Meta numeric account targets match exactly, including IDs above JS safe in
   }
 });
 
+test('Instagram subscription check decrypts the saved token in memory and requests only the confirmed Graph account',async()=>{
+  const c=config(env),credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  const result=await getInstagramSubscription(c,credential,async(url,options)=>{
+    const request=new URL(url);
+    assert.equal(request.origin,'https://graph.facebook.com');
+    assert.equal(request.pathname,'/v27.0/17841469759050645/subscribed_apps');
+    assert.equal(request.searchParams.has('access_token'),false);
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    assert.equal(request.searchParams.get('appsecret_proof'),crypto.createHmac('sha256',c.secret).update(token).digest('hex'));
+    return {ok:true,json:async()=>({data:[{id:c.appId,subscribed_fields:['messages','messages','comments']},{id:'other-app',subscribed_fields:['feed']}]})};
+  });
+  assert.deepEqual(result,{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages','comments'],messagesSubscribed:true});
+  assert.ok(!JSON.stringify(result).includes(token));
+});
+
+test('Instagram subscription diagnostics fail closed and never expose provider details',async()=>{
+  const c=config(env),credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  await assert.rejects(getInstagramSubscription({...c,accountId:'670657789454799'},credential,async()=>assert.fail('wrong ID must not call Meta')),/META_ACCOUNT_MISMATCH/);
+  await assert.rejects(getInstagramSubscription(c,{...credential,token:{...credential.token,tag:'0'.repeat(32)}},async()=>assert.fail('invalid token must not call Meta')),/META_TOKEN_DECRYPT_FAILED/);
+  const absent=await getInstagramSubscription(c,credential,async()=>({ok:true,json:async()=>({data:[]})}));
+  assert.deepEqual(absent,{status:'not_subscribed',accountId:'17841469759050645',appPresent:false,fields:[],messagesSubscribed:false});
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:190,message:'secret provider details'}})})),/META_TOKEN_INVALID/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:200,message:'secret provider details'}})})),/META_PERMISSION_DENIED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:17,message:'secret provider details'}})})),/META_RATE_LIMITED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:100,message:'secret provider details'}})})),/META_REQUEST_REJECTED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:true,json:async()=>({unexpected:true})})),/META_INVALID_RESPONSE/);
+});
+
 test('routes consume state once, bind browser cookie and never disclose token',async()=>{
   const routes=new Map(), app={};
   for(const method of ['get','post','delete'])app[method]=(p,...h)=>routes.set(method+' '+p,h);
-  const guard=()=>{};let saved,attempt,pending,requests=0,live=true;const settings={...env};
+  const guard=()=>{};let saved,attempt,pending,requests=0,live=true,metaFailure=null;const settings={...env};
   let holdNextStateWrite,holdNextProviderRequest;
   const collection=name=>{
     assert.equal(name,'socialOAuthCredentials');
@@ -117,11 +145,11 @@ test('routes consume state once, bind browser cookie and never disclose token',a
         saved=row;attempt=pending=null;return {matchedCount:1};
       },
       deleteOne:async()=>{saved=attempt=pending=null;},
-      findOne:async()=>saved?{username:saved.username,accountId:saved.accountId,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:null,
+      findOne:async(_query,options)=>saved?(options?.projection?.token?{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,appId:saved.appId,scope:saved.scope,token:saved.token,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,savedAt:saved.savedAt,expiresAt:saved.expiresAt}):null,
     };
   };
-  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(...a)=>{requests++;const wait=holdNextProviderRequest;holdNextProviderRequest=null;await wait?.();return provider()(...a);}});
-  const response=()=>({code:200,set(){return this;},status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},cookie(k,v,o){this.cookieValue=v;this.cookieName=k;assert.equal(o.httpOnly,true);assert.equal(o.secure,true);assert.equal(o.sameSite,'lax');},clearCookie(k){this.clearedCookie=k;},json(v){this.body=v;return this;},redirect(n,p){this.code=n;this.path=p;return this;}});
+  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(url,...a)=>{requests++;const wait=holdNextProviderRequest;holdNextProviderRequest=null;await wait?.();if(new URL(url).pathname.endsWith('/subscribed_apps'))return metaFailure||{ok:true,json:async()=>({data:[{id:c.appId,subscribed_fields:['messages']}]})};return provider()(url,...a);}});
+  const response=()=>({code:200,headers:{},set(k,v){this.headers[k]=v;return this;},status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},cookie(k,v,o){this.cookieValue=v;this.cookieName=k;assert.equal(o.httpOnly,true);assert.equal(o.secure,true);assert.equal(o.sameSite,'lax');},clearCookie(k){this.clearedCookie=k;},json(v){this.body=v;return this;},redirect(n,p){this.code=n;this.path=p;return this;}});
   const start=routes.get('post /api/admin/social/oauth/start');
   assert.deepEqual(start.slice(0,3),[guard,guard,guard]);
   const callback=routes.get('get '+CALLBACK).at(-1);
@@ -148,6 +176,17 @@ test('routes consume state once, bind browser cookie and never disclose token',a
   const header=[first,second].map(r=>r.cookieName+'='+r.cookieValue).join('; ');
   res=response();await callback({query:queryFor(first),headers:{cookie:header}},res);
   assert.match(res.path,/invalid$/);assert.notEqual(res.clearedCookie,second.cookieName);assert.equal(requests,4);
+  const subscription=routes.get('get /api/admin/social/oauth/subscription');
+  assert.deepEqual(subscription.slice(0,3),[guard,guard,guard]);
+  res=response();subscription[3]({},res,()=>{});await subscription.at(-1)({},res);
+  assert.deepEqual(res.body,{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true});
+  assert.ok(!JSON.stringify(res.body).includes(token));assert.equal(requests,5);
+  assert.equal(res.headers['Cache-Control'],'no-store');
+  metaFailure={ok:false,json:async()=>({error:{code:190,message:'provider body must not reach UI or logs'}})};
+  res=response();await subscription.at(-1)({},res);
+  assert.equal(res.code,502);assert.deepEqual(res.body,{code:'META_TOKEN_INVALID'});
+  assert.ok(!JSON.stringify(res.body).includes('provider body must not reach UI or logs'));
+  metaFailure=null;
   res=response();await callback({query:queryFor(second),headers:{cookie:second.cookieName+'='+second.cookieValue}},res);
   assert.match(res.path,/saved$/);
   const exchanging=response();await start.at(-1)({user:{}},exchanging);
@@ -198,3 +237,35 @@ test('admin page still offers token removal when new connections are disabled',a
   assert.deepEqual(fetches.at(-1),['/api/admin/social/oauth/connection','DELETE']);
   assert.deepEqual(navigation,['/social-manager']);
 });
+
+test('admin settings can run a read-only Instagram subscription check and render safe status',async()=>{
+  const elements=new Map(),fetches=[];
+  const document={
+    getElementById(id){
+      if(!elements.has(id))elements.set(id,{disabled:true,textContent:'',addEventListener(type,fn){this[type]=fn;},replaceChildren(){}});
+      return elements.get(id);
+    },
+    querySelectorAll:()=>[],
+  };
+  const replies={
+    '/api/admin/social/status':{draftEnabled:false},
+    '/api/admin/social/inbox':{enabled:false,configuredChannels:[],messages:[]},
+    '/api/admin/social/oauth/status':{enabled:true,authorized:true,canRemove:true,connection:{username:'shop.test',accountId:'17841469759050645'}},
+    '/api/admin/social/oauth/subscription':{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true},
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../social-manager-ui'),'utf8'),{
+    document,URLSearchParams,confirm:()=>false,history:{replaceState(){}},
+    location:{search:'',pathname:'/social-manager',replace(){}},
+    localStorage:{getItem:key=>key==='inv_role'?'admin':'test-session'},
+    fetch:async(path,options)=>{fetches.push([path,options.method]);return {ok:true,json:async()=>replies[path]||{}};},
+  });
+  await new Promise(resolve=>setImmediate(resolve));
+  const button=elements.get('social-ig-subscription-check');
+  assert.equal(button.disabled,false);
+  await button.click();
+  assert.deepEqual(fetches.at(-1),['/api/admin/social/oauth/subscription',undefined]);
+  const status=elements.get('social-ig-subscription-status').textContent;
+  assert.match(status,/17841469759050645/);assert.match(status,/Наше приложение: найдено/);
+  assert.match(status,/Поле messages: подписано/);assert.match(status,/не включается/);
+});
+
