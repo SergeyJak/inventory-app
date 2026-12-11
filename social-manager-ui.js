@@ -100,6 +100,9 @@
         'Наше приложение: '+(result.appPresent===true?'найдено':result.appPresent===false?'не найдено':unknown)+'. '+
         'Поле messages: '+(result.messagesSubscribed===true?'подписано':result.messagesSubscribed===false?'не подписано':unknown)+'. '+
         'Поля: '+(fields===null?unknown:fields.length?fields.join(', '):'нет')+'. Сохранение сообщений этим действием не включается.';
+      if(!activate && result.diagnostic && Array.isArray(result.diagnostic.pages)) {
+        igSubscriptionStatus.textContent+=' Диагностика (структура ответа): '+JSON.stringify(result.diagnostic.pages);
+      }
     } catch(error) {
       igSubscriptionStatus.textContent=igSubscriptionErrors[error.code]||error.message;
     } finally {updateOAuthControls();}

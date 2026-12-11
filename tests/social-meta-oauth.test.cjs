@@ -515,3 +515,21 @@ test('two instances share the activation lock and deletion cannot report success
   assert.deepEqual((await second('delete','connection')).body,{removed:true});
   assert.equal(saved,null);
 });
+
+test('subscription structural diagnostics contain no provider values, cursor URLs or token',async()=>{
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  const pages=[];
+  const raw={data:[{app_id:c.appId,application:{id:c.appId,subscribed_fields:['messages']},name:'private-name',access_token:token}],paging:{next:'https://example.invalid/?access_token=secret-cursor'}};
+  const result=await getInstagramSubscription(c,credential,async()=>metaResponse(raw),
+    {requireComplete:true,onDiagnostic:page=>pages.push(page)});
+  assert.equal(result.status,'unknown');
+  assert.equal(pages.length,1);
+  assert.equal(pages[0].rows,1);
+  assert.equal(pages[0].items[0].id,'missing');
+  assert.equal(pages[0].items[0].appIdMatches,true);
+  assert.equal(pages[0].items[0].applicationIdMatches,true);
+  assert.equal(pages[0].items[0].nestedApplicationFields,'array');
+  assert.equal(pages[0].validNextCursor,false);
+  const output=JSON.stringify(pages);
+  for(const secret of [token,'private-name','secret-cursor','example.invalid',c.appId]) assert.ok(!output.includes(secret));
+});
