@@ -6,6 +6,7 @@ const REDIRECT = 'https://inv-app.up.railway.app' + CALLBACK;
 const COOKIE_PREFIX = '__Secure-heysmart-meta-';
 const TTL = 10 * 60 * 1000;
 const GRAPH = 'https://graph.facebook.com/v27.0';
+const CONFIRMED_INSTAGRAM_ACCOUNT_ID = '17841469759050645';
 const REQUIRED_PERMISSIONS = ['instagram_basic','instagram_manage_messages'];
 const ALLOWED_PERMISSIONS = new Set([...REQUIRED_PERMISSIONS,'public_profile']);
 const isId = v => typeof v === 'string' && /^[0-9]{1,40}$/.test(v);
@@ -51,14 +52,92 @@ function encryptToken(token,c) {
   const encrypted = Buffer.concat([cipher.update(token,'utf8'),cipher.final()]);
   return {iv:iv.toString('hex'),tag:cipher.getAuthTag().toString('hex'),ciphertext:encrypted.toString('base64')};
 }
+function decryptToken(encrypted,c) {
+  if (!encrypted || typeof encrypted !== 'object' ||
+      typeof encrypted.iv !== 'string' || !/^[0-9a-f]{24}$/.test(encrypted.iv) ||
+      typeof encrypted.tag !== 'string' || !/^[0-9a-f]{32}$/.test(encrypted.tag) ||
+      typeof encrypted.ciphertext !== 'string' || encrypted.ciphertext.length>65536 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encrypted.ciphertext)) {
+    throw new Error('META_TOKEN_DECRYPT_FAILED');
+  }
+  try {
+    const decipher=crypto.createDecipheriv('aes-256-gcm',c.key,Buffer.from(encrypted.iv,'hex'));
+    decipher.setAAD(Buffer.from(scope(c)));
+    decipher.setAuthTag(Buffer.from(encrypted.tag,'hex'));
+    const token=Buffer.concat([decipher.update(Buffer.from(encrypted.ciphertext,'base64')),decipher.final()]).toString('utf8');
+    if (!token || /[\r\n]/.test(token)) throw new Error('invalid token');
+    return token;
+  } catch {throw new Error('META_TOKEN_DECRYPT_FAILED');}
+}
+function metaDiagnostic(error) {
+  const code=Number(error?.code);
+  if (code===190 || code===102) return 'META_TOKEN_INVALID';
+  if (code===10 || code===200) return 'META_PERMISSION_DENIED';
+  if (code===4 || code===17) return 'META_RATE_LIMITED';
+  if (code===100) return 'META_REQUEST_REJECTED';
+  if (error?.name==='AbortError' || error?.name==='TimeoutError') return 'META_TIMEOUT';
+  return 'META_API_UNAVAILABLE';
+}
+function parseExactMetaJson(text) {
+  // Meta can encode IDs as bare integers beyond Number's exact range.
+  return JSON.parse(text,(_key,value,context)=>
+    typeof value==='number' && !Number.isSafeInteger(value) && isId(context?.source) ? context.source : value);
+}
+function subscriptionPageCursor(paging,endpoint) {
+  if (typeof paging?.next!=='string') return null;
+  try {
+    const next=new URL(paging.next);
+    if(next.origin!==endpoint.origin || next.pathname!==endpoint.pathname || next.username || next.password) return null;
+    const cursor=paging.cursors?.after ?? next.searchParams.get('after');
+    return typeof cursor==='string' && cursor.length>0 && cursor.length<=2048 ? cursor : null;
+  } catch {return null;}
+}
+async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch) {
+  if (c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID || credential?.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
+      credential?.appId!==c.appId || credential?.scope!==scope(c)) throw new Error('META_ACCOUNT_MISMATCH');
+  const token=decryptToken(credential.token,c);
+  const proof=crypto.createHmac('sha256',c.secret).update(token).digest('hex');
+  const endpoint=new URL(GRAPH+'/'+CONFIRMED_INSTAGRAM_ACCOUNT_ID+'/subscribed_apps');
+  const options={method:'GET',redirect:'error',signal:AbortSignal.timeout(12000),
+    headers:{Authorization:'Bearer '+token,Accept:'application/json'}};
+  const unknown={status:'unknown',accountId:c.accountId,appPresent:null,fields:null,messagesSubscribed:null};
+  const cursors=new Set();
+  let after=null, unidentified=false;
+  for (let page=0;page<5;page++) {
+    // Rebuild every request against the fixed endpoint. Never forward Meta's paging URL or its other parameters.
+    const url=new URL(endpoint);
+    url.searchParams.set('appsecret_proof',proof);
+    if(after!==null) url.searchParams.set('after',after);
+    let response;
+    try {response=await fetchImpl(url.toString(),options);} catch(error) {throw new Error(metaDiagnostic(error));}
+    let data;
+    try {data=parseExactMetaJson(await response.text());}
+    catch(error) {throw new Error(options.signal.aborted || metaDiagnostic(error)==='META_TIMEOUT'?'META_TIMEOUT':'META_INVALID_RESPONSE');}
+    if (!response.ok || data?.error) throw new Error(metaDiagnostic(data?.error));
+    if (!data || !Array.isArray(data.data)) throw new Error('META_INVALID_RESPONSE');
+    for (const item of data.data) {
+      const id=exactId(item?.id);
+      if(id===null) {unidentified=true;continue;}
+      if(id!==c.appId) continue;
+      const allFields=item.subscribed_fields;
+      const known=Array.isArray(allFields) && allFields.every(field=>typeof field==='string' && /^[a-z0-9_]{1,64}$/.test(field));
+      return {status:'subscribed',accountId:c.accountId,appPresent:true,
+        fields:known?[...new Set(allFields)].slice(0,32):null,messagesSubscribed:known?allFields.includes('messages'):null};
+    }
+    const paging=data.paging;
+    if(paging!=null && (typeof paging!=='object' || Array.isArray(paging))) return unknown;
+    if(paging?.next==null) return unidentified?unknown:{status:'not_subscribed',accountId:c.accountId,appPresent:false,fields:[],messagesSubscribed:false};
+    after=subscriptionPageCursor(paging,endpoint);
+    if(after===null || cursors.has(after)) return unknown;
+    cursors.add(after);
+  }
+  return unknown;
+}
 async function graphJson(fetchImpl,url,token,{preserveIds=false}={}) {
   const res = await fetchImpl(url.toString(), {method:'GET', redirect:'error', signal:AbortSignal.timeout(12000),
     headers:token ? {Authorization:'Bearer '+token,Accept:'application/json'} : {Accept:'application/json'}});
   if (!res.ok) throw new Error('META_REQUEST_FAILED');
-  // Debug Token may encode asset IDs as JSON integers beyond Number's exact range.
-  const data = preserveIds ? JSON.parse(await res.text(),(_key,value,context)=>
-    typeof value==='number' && !Number.isSafeInteger(value) && isId(context?.source) ? context.source : value
-  ) : await res.json();
+  const data = preserveIds ? parseExactMetaJson(await res.text()) : await res.json();
   if (!data || data.error) throw new Error('META_REQUEST_FAILED');
   return data;
 }
@@ -126,6 +205,28 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       return res.json({enabled:true,authorized,canRemove,connection:authorized?row:null});
     } catch {return res.status(503).json({error:'OAuth status unavailable'});}
   });
+  app.get('/api/admin/social/oauth/subscription',...guards,headers,async(req,res)=>{
+    const c=enabled(req);
+    if(!c) return res.status(503).json({code:'OAUTH_DISABLED_OR_NOT_CONFIGURED'});
+    if(c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID) return res.status(409).json({code:'META_ACCOUNT_MISMATCH'});
+    if(!rateAllowed(req)) return res.status(429).json({code:'RATE_LIMITED'});
+    try {
+      const credential=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
+        {projection:{_id:0,scope:1,appId:1,accountId:1,token:1,savedAt:1,expiresAt:1}});
+      if(!credential?.savedAt || credential.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
+          (credential.expiresAt && credential.expiresAt<=new Date())) {
+        return res.status(409).json({code:'INSTAGRAM_NOT_CONNECTED'});
+      }
+      const result=await getInstagramSubscription(c,credential,fetchImpl);
+      return res.json(result);
+    } catch(error) {
+      const safeCodes=new Set(['META_ACCOUNT_MISMATCH','META_TOKEN_DECRYPT_FAILED','META_TOKEN_INVALID',
+        'META_PERMISSION_DENIED','META_RATE_LIMITED','META_REQUEST_REJECTED','META_TIMEOUT','META_API_UNAVAILABLE','META_INVALID_RESPONSE']);
+      const code=safeCodes.has(error?.message)?error.message:'META_API_UNAVAILABLE';
+      const status=code==='META_ACCOUNT_MISMATCH'?409:502;
+      return res.status(status).json({code});
+    }
+  });
   app.post('/api/admin/social/oauth/start',...guards,headers,async(req,res)=>{
     const c=enabled(req);
     if(!c) return res.status(503).json({error:'OAuth disabled or not configured'});
@@ -175,4 +276,4 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
     } catch {return res.status(503).json({error:'OAuth removal unavailable'});}
   });
 }
-module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,exchangeAndVerify,registerMetaOAuth};
+module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,decryptToken,getInstagramSubscription,exchangeAndVerify,registerMetaOAuth};
