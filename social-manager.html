@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeySmart Social Manager</title><link rel="stylesheet" href="/shared-navigation.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#172033;font:15px system-ui}
+.social-shell{max-width:980px;margin:auto;padding:24px}.social-shell h1{margin:0 0 8px;font-size:26px}
+.social-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}.social-panel{background:white;border:1px solid #e1e5ed;border-radius:16px;padding:20px;margin-top:12px}
+.social-panel h2{margin-top:0;font-size:20px}.social-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.social-shell label{display:block;font-weight:600;margin:12px 0 6px}.social-shell button,.social-shell select,.social-shell textarea{font:inherit;border:1px solid #d5dbe6;border-radius:10px;padding:10px 12px;background:white;color:inherit}
+.social-shell select,.social-shell textarea{width:100%}.social-shell textarea{resize:vertical;min-height:110px}.social-shell button{cursor:pointer;min-height:44px}
+.social-shell button:disabled{opacity:.5;cursor:default}.social-shell button[aria-pressed=true],.social-shell .primary{background:#2457d6;color:white;border-color:#2457d6}
+.social-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.social-note{color:#53627a;line-height:1.5}.social-status{font-weight:600;overflow-wrap:anywhere}
+[hidden]{display:none!important}@media(max-width:600px){.social-shell{padding:14px}.social-panel{padding:14px}.social-fields{grid-template-columns:1fr}}
+</style></head>
+<body data-nav-id="social-manager"><main id="social-root" class="social-shell" hidden>
+<h1>AI Social Manager</h1><p class="social-note">Facebook & Instagram · Черновики HeySmart</p>
+<p id="social-status" class="social-status" role="status">Проверяем доступ…</p>
+<nav class="social-tabs" aria-label="Разделы Social Manager">
+<button type="button" data-section="reply" aria-pressed="true">Сообщения</button>
+<button type="button" data-section="post" aria-pressed="false">Публикации</button>
+<button type="button" data-section="analytics" aria-pressed="false">Аналитика</button>
+<button type="button" data-section="settings" aria-pressed="false">Настройки</button></nav>
+<section id="social-compose" class="social-panel">
+<h2 id="social-heading">Подготовить ответ</h2>
+<p id="social-instructions" class="social-note">Вставьте сообщение клиента вручную, удалив имя, телефон, адрес и другие личные данные. AI использует текущие публичные цены и наличие.</p>
+<form id="social-form">
+<div class="social-fields"><div><label for="social-channel">Канал</label><select id="social-channel"><option value="facebook">Facebook</option><option value="instagram">Instagram</option></select></div>
+<div><label for="social-language">Язык</label><select id="social-language"><option value="ru">Русский</option><option value="lv">Latviešu</option><option value="en">English</option></select></div></div>
+<label id="social-input-label" for="social-input">Сообщение клиента (без личных данных)</label><textarea id="social-input" maxlength="2000" rows="4" required></textarea>
+<div class="social-actions"><button class="primary" id="social-generate" type="submit" disabled>Создать AI-черновик</button></div>
+</form>
+<label for="social-draft">Черновик для проверки</label><textarea id="social-draft" maxlength="2000" rows="6" placeholder="Здесь появится ответ. Его можно отредактировать вручную."></textarea>
+<div class="social-actions"><button id="social-copy" type="button">Копировать текст</button></div><p class="social-note">Проверьте факты и цену перед отправкой. Ничего не отправляется автоматически. Черновики не сохраняются после ухода со страницы.</p>
+</section>
+<section id="social-analytics" class="social-panel" hidden><h2>Аналитика</h2><p>Метрики недоступны до подключения аккаунтов Meta. Тестовые числа не отображаются.</p></section>
+<section id="social-settings" class="social-panel" hidden><h2>Настройки подключения</h2><p>Режим: ручная проверка черновиков.</p><p id="social-ai-state"></p><p>Facebook и Instagram не подключены. Автоматическая отправка и публикация отключены.</p></section>
+</main><script src="/navigation.js"></script><script src="/shared-navigation.js"></script><script src="/social-manager-ui.js"></script></body></html>
