@@ -294,7 +294,7 @@ test('admin page still offers token removal when new connections are disabled',a
 });
 
 test('admin settings can run a read-only Instagram subscription check and render safe status',async()=>{
-  const elements=new Map(),fetches=[];
+  const elements=new Map(),fetches=[];let confirmed=false,activationBody;
   const document={
     getElementById(id){
       if(!elements.has(id))elements.set(id,{disabled:true,textContent:'',addEventListener(type,fn){this[type]=fn;},replaceChildren(){}});
@@ -309,10 +309,10 @@ test('admin settings can run a read-only Instagram subscription check and render
     '/api/admin/social/oauth/subscription':{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true},
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../social-manager-ui'),'utf8'),{
-    document,URLSearchParams,confirm:()=>false,history:{replaceState(){}},
+    document,URLSearchParams,confirm:()=>confirmed,history:{replaceState(){}},
     location:{search:'',pathname:'/social-manager',replace(){}},
     localStorage:{getItem:key=>key==='inv_role'?'admin':'test-session'},
-    fetch:async(path,options)=>{fetches.push([path,options.method]);return {ok:true,json:async()=>replies[path]||{}};},
+    fetch:async(path,options)=>{fetches.push([path,options.method]);if(options.method==='POST') activationBody=JSON.parse(options.body);return {ok:true,json:async()=>replies[path]||{}};},
   });
   await new Promise(resolve=>setImmediate(resolve));
   const button=elements.get('social-ig-subscription-check');
@@ -332,6 +332,17 @@ test('admin settings can run a read-only Instagram subscription check and render
   const missingFields=elements.get('social-ig-subscription-status').textContent;
   assert.match(missingFields,/Наше приложение: найдено/);
   assert.match(missingFields,/Поле messages: не удалось определить/);
+  const activate=elements.get('social-ig-subscription-activate');
+  assert.equal(activate.disabled,false);
+  const before=fetches.length;
+  await activate.click();
+  assert.equal(fetches.length,before);
+  confirmed=true;
+  replies['/api/admin/social/oauth/subscription']={status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true};
+  await activate.click();
+  assert.deepEqual(fetches.at(-1),['/api/admin/social/oauth/subscription','POST']);
+  assert.deepEqual(activationBody,{confirm:'messages'});
+  assert.match(elements.get('social-ig-subscription-status').textContent,/Поле messages: подписано/);
 });
 
 test('subscription activation writes only messages, verifies GET and is idempotent',async()=>{
