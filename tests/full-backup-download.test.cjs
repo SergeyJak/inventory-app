@@ -39,7 +39,7 @@ function setup(collections, listedNames = collections.map(c => c.name), statusCh
       { name: 'assistantQuestions', documents: [{ _id: 'q-1', question: 'Mini 3' }] },
       { name: 'transactions', documents: [] },
     ];
-    const listedNames = [...collections.map(c => c.name), 'financeInvoices__inventory-app-pr-73', 'products__pr-74', 'socialInboxMessages'];
+    const listedNames = [...collections.map(c => c.name), 'financeInvoices__inventory-app-pr-73', 'products__pr-74', 'socialInboxMessages', 'socialOAuthStates', 'socialOAuthCredentials'];
     assert.deepEqual(expectedProductionNames(listedNames.map(name => ({ name }))), collections.map(c => c.name).sort());
 
     const readNames = [];
