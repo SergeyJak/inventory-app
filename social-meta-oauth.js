@@ -3,12 +3,15 @@ const crypto = require('node:crypto');
 
 const CALLBACK = '/api/oauth/meta/instagram/callback';
 const REDIRECT = 'https://inv-app.up.railway.app' + CALLBACK;
-const COOKIE = '__Secure-heysmart-meta';
+const COOKIE_PREFIX = '__Secure-heysmart-meta-';
 const TTL = 10 * 60 * 1000;
 const GRAPH = 'https://graph.facebook.com/v27.0';
+const REQUIRED_PERMISSIONS = ['instagram_basic','instagram_manage_messages'];
+const ALLOWED_PERMISSIONS = new Set([...REQUIRED_PERMISSIONS,'public_profile']);
 const isId = v => typeof v === 'string' && /^[0-9]{1,40}$/.test(v);
 const isNonce = v => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
+const cookieName = state => COOKIE_PREFIX + hash(state);
 const nonce = () => crypto.randomBytes(32).toString('hex');
 
 function config(env) {
@@ -32,10 +35,12 @@ function loginUrl(c, state) {
     response_type:'code', override_default_response_type:'true', prompt:'login', state}).toString();
   return url.toString();
 }
-function readCookie(header) {
-  const matches = String(header || '').split(';').map(v=>v.trim()).filter(v=>v.startsWith(COOKIE+'='));
+function readCookie(header,state) {
+  if (!isNonce(state)) return null;
+  const prefix = cookieName(state)+'=';
+  const matches = String(header || '').split(';').map(v=>v.trim()).filter(v=>v.startsWith(prefix));
   if (matches.length !== 1) return null;
-  const value = matches[0].slice(COOKIE.length+1);
+  const value = matches[0].slice(prefix.length);
   return isNonce(value) ? value : null;
 }
 function encryptToken(token,c) {
@@ -53,12 +58,33 @@ async function graphJson(fetchImpl,url,token) {
   if (!data || data.error) throw new Error('META_REQUEST_FAILED');
   return data;
 }
+async function verifyPermissions(c,token,fetchImpl) {
+  const url = new URL(GRAPH+'/debug_token');
+  url.searchParams.set('input_token',token);
+  const {data} = await graphJson(fetchImpl,url,c.appId+'|'+c.secret);
+  if (data?.is_valid !== true || data.app_id !== c.appId ||
+      !Array.isArray(data.scopes) || !REQUIRED_PERMISSIONS.every(scope=>data.scopes.includes(scope)) ||
+      data.scopes.some(scope=>!ALLOWED_PERMISSIONS.has(scope))) {
+    throw new Error('META_PERMISSION_MISMATCH');
+  }
+  if (data.granular_scopes !== undefined && (!Array.isArray(data.granular_scopes) ||
+      data.granular_scopes.some(grant=>!ALLOWED_PERMISSIONS.has(grant?.scope) ||
+        (REQUIRED_PERMISSIONS.includes(grant.scope) && grant.target_ids !== undefined &&
+          (!Array.isArray(grant.target_ids) || grant.target_ids.length !== 1 || grant.target_ids[0] !== c.accountId))))) {
+    throw new Error('META_PERMISSION_MISMATCH');
+  }
+  // Prefer the earlier expiry when Meta reports more than one limit; 0 means no stated expiry.
+  const expiries = [data.expires_at,data.data_access_expires_at].filter(v=>Number.isSafeInteger(v)&&v>0).map(v=>v*1000);
+  if (expiries.some(ms=>ms<=Date.now())) throw new Error('META_PERMISSION_MISMATCH');
+  return expiries;
+}
 async function exchangeAndVerify(c,code,fetchImpl=globalThis.fetch) {
   const exchange = new URL(GRAPH+'/oauth/access_token');
   exchange.search = new URLSearchParams({client_id:c.appId,client_secret:c.secret,code,redirect_uri:REDIRECT}).toString();
   const data = await graphJson(fetchImpl,exchange);
   const token = data.access_token;
   if (typeof token !== 'string' || !token || /[\r\n]/.test(token)) throw new Error('META_TOKEN_INVALID');
+  const expiries = await verifyPermissions(c,token,fetchImpl);
   const proof = crypto.createHmac('sha256',c.secret).update(token).digest('hex');
   const me = new URL(GRAPH+'/me');
   me.search = new URLSearchParams({fields:'client_business_id',appsecret_proof:proof}).toString();
@@ -72,10 +98,11 @@ async function exchangeAndVerify(c,code,fetchImpl=globalThis.fetch) {
       assigned.data[0]?.id !== c.accountId || assigned.data[0]?.username?.toLowerCase() !== c.username) {
     throw new Error('META_ASSET_MISMATCH');
   }
-  const expiry = Number(data.expires_in);
+  const seconds = Number(data.expires_in);
+  if (Number.isSafeInteger(seconds) && seconds>0) expiries.push(Date.now()+seconds*1000);
   return {scope:scope(c),appId:c.appId,configId:c.configId,businessId:c.businessId,accountId:c.accountId,
     username:c.username,token:encryptToken(token,c),savedAt:new Date(),
-    expiresAt:Number.isFinite(expiry)&&expiry>0 ? new Date(Date.now()+expiry*1000) : null};
+    expiresAt:expiries.length ? new Date(Math.min(...expiries)) : null};
 }
 function registerMetaOAuth(app,{env=process.env,production,collection,requireInventoryHost,requireAuth,requireAdmin,rateAllowed,fetchImpl=globalThis.fetch}) {
   const guards = [requireInventoryHost,requireAuth,requireAdmin];
@@ -85,13 +112,14 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
   const enabled = req => production(req) && env.SOCIAL_OAUTH_ENABLED === 'true' && config(env);
   const cookieOptions = {httpOnly:true,secure:true,sameSite:'lax',path:CALLBACK};
   app.get('/api/admin/social/oauth/status',...guards,headers,async(req,res)=>{
+    const canRemove=production(req);
     const c=enabled(req);
-    if(!c) return res.json({enabled:false,authorized:false});
+    if(!c) return res.json({enabled:false,authorized:false,canRemove});
     try {
       const row=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
         {projection:{_id:0,accountId:1,username:1,businessId:1,savedAt:1,expiresAt:1}});
       const authorized=Boolean(row?.savedAt && (!row.expiresAt || row.expiresAt>new Date()));
-      return res.json({enabled:true,authorized,connection:authorized?row:null});
+      return res.json({enabled:true,authorized,canRemove,connection:authorized?row:null});
     } catch {return res.status(503).json({error:'OAuth status unavailable'});}
   });
   app.post('/api/admin/social/oauth/start',...guards,headers,async(req,res)=>{
@@ -109,30 +137,30 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       // Removal deletes this marker, so a callback already in flight cannot restore it.
       await collection('socialOAuthCredentials').updateOne({_id:'instagram'},
         {$set:{attempt:hash(state)}},{upsert:true});
-      res.cookie(COOKIE,browser,{...cookieOptions,maxAge:expiry-now});
+      res.cookie(cookieName(state),browser,{...cookieOptions,maxAge:expiry-now});
       return res.json({url:loginUrl(c,state)});
     } catch {return res.status(503).json({error:'OAuth start unavailable'});}
   });
   app.get(CALLBACK,headers,async(req,res)=>{
     const c=enabled(req);
     if(!c) return res.sendStatus(404);
-    const finish = result => {
-      res.clearCookie(COOKIE,cookieOptions);
-      return res.redirect(303,'/social-manager?meta_oauth='+result);
-    };
-    const state=req.query.state, browser=readCookie(req.headers.cookie);
-    if(!isNonce(state)||!browser) return finish('invalid');
+    const finish = result => res.redirect(303,'/social-manager?meta_oauth='+result);
+    const state=req.query.state, browser=readCookie(req.headers.cookie,state);
+    if(!browser) return finish('invalid');
     try {
       const consumed=await collection('socialOAuthStates').findOneAndDelete({_id:hash(state),browser:hash(browser),
         scope:scope(c),expiresAt:{$gt:new Date()}});
       if(!consumed) return finish('invalid');
+      res.clearCookie(cookieName(state),cookieOptions);
       if(req.query.error || typeof req.query.code!=='string' || !req.query.code || req.query.code.length>16000) return finish('cancelled');
       const verified=await exchangeAndVerify(c,req.query.code,fetchImpl);
       const result=await collection('socialOAuthCredentials').replaceOne({_id:'instagram',attempt:hash(state)},
         {_id:'instagram',...verified});
       return finish(result.matchedCount===1?'saved':'invalid');
     } catch(error) {
-      return finish(error?.message==='META_ASSET_MISMATCH'?'asset_mismatch':'failed');
+      if (error?.message==='META_ASSET_MISMATCH') return finish('asset_mismatch');
+      if (error?.message==='META_PERMISSION_MISMATCH') return finish('permission_mismatch');
+      return finish('failed');
     }
   });
   app.delete('/api/admin/social/oauth/connection',...guards,headers,async(req,res)=>{
