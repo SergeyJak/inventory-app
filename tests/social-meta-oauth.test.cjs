@@ -93,6 +93,61 @@ test('Meta numeric account targets match exactly, including IDs above JS safe in
   }
 });
 
+function metaResponse(data,ok=true) {
+  const raw=typeof data==='string'?data:JSON.stringify(data);
+  return {ok,json:async()=>JSON.parse(raw),text:async()=>raw};
+}
+
+test('subscription discovery reads bounded pages and preserves the exact numeric app ID',async()=>{
+  const c=config({...env,SOCIAL_META_APP_ID:'9007199254740993'});
+  const credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  const calls=[];
+  const result=await getInstagramSubscription(c,credential,async(url,options)=>{
+    const target=new URL(url); calls.push(target.searchParams.get('after'));
+    assert.equal(target.origin,'https://graph.facebook.com');
+    assert.equal(target.pathname,'/v27.0/'+c.accountId+'/subscribed_apps');
+    assert.equal(target.searchParams.has('access_token'),false);
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    assert.equal(options.method,'GET');
+    if(calls.length===1)return metaResponse({data:[{id:'9007199254740992'}],paging:{next:target.href+'&after=page-two'}});
+    return metaResponse('{"data":[{"id":9007199254740993,"subscribed_fields":["messages"]}]}');
+  });
+  assert.deepEqual(calls,[null,'page-two']);
+  assert.deepEqual(result,{status:'subscribed',accountId:c.accountId,appPresent:true,fields:['messages'],messagesSubscribed:true});
+});
+
+test('subscription reports incomplete evidence as unknown instead of not subscribed',async()=>{
+  const c=config(env),credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
+  for(const payload of [{data:[{subscribed_fields:['messages']}]},{data:[],paging:{next:'more'}}]){
+    const result=await getInstagramSubscription(c,credential,async()=>metaResponse(payload));
+    assert.deepEqual(result,{status:'unknown',accountId:c.accountId,appPresent:null,fields:null,messagesSubscribed:null});
+  }
+  for(const fields of [undefined,['messages',null]]){
+    const result=await getInstagramSubscription(c,credential,async()=>metaResponse({data:[{id:c.appId,subscribed_fields:fields}]}));
+    assert.deepEqual(result,{status:'subscribed',accountId:c.accountId,appPresent:true,fields:null,messagesSubscribed:null});
+  }
+  const empty=await getInstagramSubscription(c,credential,async()=>metaResponse({data:[{id:c.appId,subscribed_fields:[]}]}));
+  assert.equal(empty.messagesSubscribed,false);
+  let calls=0;
+  const incomplete=await getInstagramSubscription(c,credential,async(url)=>{
+    calls++;
+    const next=new URL(url);
+    next.searchParams.set('after','page-'+calls);
+    return metaResponse({data:[],paging:{next:next.href,cursors:{after:'page-'+calls}}});
+  });
+  assert.equal(calls,5);
+  assert.equal(incomplete.status,'unknown');
+  let repeats=0;
+  const repeated=await getInstagramSubscription(c,credential,async(url)=>{
+    repeats++;
+    const next=new URL(url);
+    next.searchParams.set('after','same-page');
+    return metaResponse({data:[],paging:{next:next.href,cursors:{after:'same-page'}}});
+  });
+  assert.equal(repeats,2);
+  assert.equal(repeated.status,'unknown');
+});
+
 test('Instagram subscription check decrypts the saved token in memory and requests only the confirmed Graph account',async()=>{
   const c=config(env),credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
   const result=await getInstagramSubscription(c,credential,async(url,options)=>{
@@ -102,7 +157,7 @@ test('Instagram subscription check decrypts the saved token in memory and reques
     assert.equal(request.searchParams.has('access_token'),false);
     assert.equal(options.headers.Authorization,'Bearer '+token);
     assert.equal(request.searchParams.get('appsecret_proof'),crypto.createHmac('sha256',c.secret).update(token).digest('hex'));
-    return {ok:true,json:async()=>({data:[{id:c.appId,subscribed_fields:['messages','messages','comments']},{id:'other-app',subscribed_fields:['feed']}]})};
+    return metaResponse({data:[{id:c.appId,subscribed_fields:['messages','messages','comments']},{id:'124',subscribed_fields:['feed']}]});
   });
   assert.deepEqual(result,{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages','comments'],messagesSubscribed:true});
   assert.ok(!JSON.stringify(result).includes(token));
@@ -112,13 +167,13 @@ test('Instagram subscription diagnostics fail closed and never expose provider d
   const c=config(env),credential={scope:scope(c),appId:c.appId,accountId:c.accountId,token:encryptToken(token,c)};
   await assert.rejects(getInstagramSubscription({...c,accountId:'670657789454799'},credential,async()=>assert.fail('wrong ID must not call Meta')),/META_ACCOUNT_MISMATCH/);
   await assert.rejects(getInstagramSubscription(c,{...credential,token:{...credential.token,tag:'0'.repeat(32)}},async()=>assert.fail('invalid token must not call Meta')),/META_TOKEN_DECRYPT_FAILED/);
-  const absent=await getInstagramSubscription(c,credential,async()=>({ok:true,json:async()=>({data:[]})}));
+  const absent=await getInstagramSubscription(c,credential,async()=>metaResponse({data:[]}));
   assert.deepEqual(absent,{status:'not_subscribed',accountId:'17841469759050645',appPresent:false,fields:[],messagesSubscribed:false});
-  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:190,message:'secret provider details'}})})),/META_TOKEN_INVALID/);
-  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:200,message:'secret provider details'}})})),/META_PERMISSION_DENIED/);
-  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:17,message:'secret provider details'}})})),/META_RATE_LIMITED/);
-  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:false,json:async()=>({error:{code:100,message:'secret provider details'}})})),/META_REQUEST_REJECTED/);
-  await assert.rejects(getInstagramSubscription(c,credential,async()=>({ok:true,json:async()=>({unexpected:true})})),/META_INVALID_RESPONSE/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({error:{code:190,message:'secret provider details'}},false)),/META_TOKEN_INVALID/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({error:{code:200,message:'secret provider details'}},false)),/META_PERMISSION_DENIED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({error:{code:17,message:'secret provider details'}},false)),/META_RATE_LIMITED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({error:{code:100,message:'secret provider details'}},false)),/META_REQUEST_REJECTED/);
+  await assert.rejects(getInstagramSubscription(c,credential,async()=>metaResponse({unexpected:true})),/META_INVALID_RESPONSE/);
 });
 
 test('routes consume state once, bind browser cookie and never disclose token',async()=>{
@@ -148,7 +203,7 @@ test('routes consume state once, bind browser cookie and never disclose token',a
       findOne:async(_query,options)=>saved?(options?.projection?.token?{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,appId:saved.appId,scope:saved.scope,token:saved.token,expiresAt:saved.expiresAt,savedAt:saved.savedAt}:{username:saved.username,accountId:saved.accountId,businessId:saved.businessId,savedAt:saved.savedAt,expiresAt:saved.expiresAt}):null,
     };
   };
-  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(url,...a)=>{requests++;const wait=holdNextProviderRequest;holdNextProviderRequest=null;await wait?.();if(new URL(url).pathname.endsWith('/subscribed_apps'))return metaFailure||{ok:true,json:async()=>({data:[{id:c.appId,subscribed_fields:['messages']}]})};return provider()(url,...a);}});
+  registerMetaOAuth(app,{env:settings,production:()=>live,collection,requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard,rateAllowed:()=>true,fetchImpl:async(url,...a)=>{requests++;const wait=holdNextProviderRequest;holdNextProviderRequest=null;await wait?.();if(new URL(url).pathname.endsWith('/subscribed_apps'))return metaFailure||metaResponse({data:[{id:c.appId,subscribed_fields:['messages']}]});return provider()(url,...a);}});
   const response=()=>({code:200,headers:{},set(k,v){this.headers[k]=v;return this;},status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},cookie(k,v,o){this.cookieValue=v;this.cookieName=k;assert.equal(o.httpOnly,true);assert.equal(o.secure,true);assert.equal(o.sameSite,'lax');},clearCookie(k){this.clearedCookie=k;},json(v){this.body=v;return this;},redirect(n,p){this.code=n;this.path=p;return this;}});
   const start=routes.get('post /api/admin/social/oauth/start');
   assert.deepEqual(start.slice(0,3),[guard,guard,guard]);
@@ -182,7 +237,7 @@ test('routes consume state once, bind browser cookie and never disclose token',a
   assert.deepEqual(res.body,{status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:['messages'],messagesSubscribed:true});
   assert.ok(!JSON.stringify(res.body).includes(token));assert.equal(requests,5);
   assert.equal(res.headers['Cache-Control'],'no-store');
-  metaFailure={ok:false,json:async()=>({error:{code:190,message:'provider body must not reach UI or logs'}})};
+  metaFailure=metaResponse({error:{code:190,message:'provider body must not reach UI or logs'}},false);
   res=response();await subscription.at(-1)({},res);
   assert.equal(res.code,502);assert.deepEqual(res.body,{code:'META_TOKEN_INVALID'});
   assert.ok(!JSON.stringify(res.body).includes('provider body must not reach UI or logs'));
@@ -267,5 +322,14 @@ test('admin settings can run a read-only Instagram subscription check and render
   const status=elements.get('social-ig-subscription-status').textContent;
   assert.match(status,/17841469759050645/);assert.match(status,/Наше приложение: найдено/);
   assert.match(status,/Поле messages: подписано/);assert.match(status,/не включается/);
+  replies['/api/admin/social/oauth/subscription']={status:'unknown',accountId:'17841469759050645',appPresent:null,fields:null,messagesSubscribed:null};
+  await button.click();
+  const unknown=elements.get('social-ig-subscription-status').textContent;
+  assert.match(unknown,/не удалось определить/);
+  assert.doesNotMatch(unknown,/подписки приложения нет|не найдено|не подписано/);
+  replies['/api/admin/social/oauth/subscription']={status:'subscribed',accountId:'17841469759050645',appPresent:true,fields:null,messagesSubscribed:null};
+  await button.click();
+  const missingFields=elements.get('social-ig-subscription-status').textContent;
+  assert.match(missingFields,/Наше приложение: найдено/);
+  assert.match(missingFields,/Поле messages: не удалось определить/);
 });
-

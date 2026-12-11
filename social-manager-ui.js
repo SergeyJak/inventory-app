@@ -79,12 +79,14 @@
     igSubscriptionStatus.textContent='Проверяем подписку Instagram в Meta…';
     try {
       const result=await request('/api/admin/social/oauth/subscription');
-      const fields=Array.isArray(result.fields)?result.fields:[];
-      igSubscriptionStatus.textContent='Instagram Graph ID '+result.accountId+': '+
-        (result.status==='subscribed'?'подписка приложения есть':'подписки приложения нет')+'. '+
-        'Наше приложение: '+(result.appPresent?'найдено':'не найдено')+'. '+
-        'Поле messages: '+(result.messagesSubscribed?'подписано':'не подписано')+'. '+
-        'Поля: '+(fields.length?fields.join(', '):'нет')+'. Получение сообщений этим действием не включается.';
+      const fields=Array.isArray(result.fields)?result.fields:null;
+      const unknown='не удалось определить';
+      const subscription=result.status==='subscribed'?'подписка приложения есть':
+        result.status==='not_subscribed'?'подписки приложения нет':'статус подписки '+unknown;
+      igSubscriptionStatus.textContent='Instagram Graph ID '+result.accountId+': '+subscription+'. '+
+        'Наше приложение: '+(result.appPresent===true?'найдено':result.appPresent===false?'не найдено':unknown)+'. '+
+        'Поле messages: '+(result.messagesSubscribed===true?'подписано':result.messagesSubscribed===false?'не подписано':unknown)+'. '+
+        'Поля: '+(fields===null?unknown:fields.length?fields.join(', '):'нет')+'. Получение сообщений этим действием не включается.';
     } catch(error) {
       igSubscriptionStatus.textContent=igSubscriptionErrors[error.code]||error.message;
     } finally {igSubscriptionCheck.disabled=oauthCapabilities.authorized!==true;}
@@ -219,4 +221,3 @@
     }
   })();
 })();
-
