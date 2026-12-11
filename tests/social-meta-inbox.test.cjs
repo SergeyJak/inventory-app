@@ -114,3 +114,29 @@ test('verification-only mode accepts challenge without enabling event storage',a
   const post=routes.get('POST /api/webhooks/meta/:channel');
   res=response();post[1]({params:{channel:'facebook'}},res,()=>assert.fail('disabled'));assert.equal(res.code,404);
 });
+
+test('signed Instagram pilot deliveries are acknowledged without storage, even with conflicting inbox flag',async()=>{
+  const routes=new Map(),app={get(){},post:(p,...h)=>routes.set(p,h),delete(){}};
+  const guard=()=>{}, id='17841469759050645';
+  const settings={...env,SOCIAL_IG_ACCOUNT_ID:id,SOCIAL_IG_APP_SECRET:secret,
+    SOCIAL_IG_VERIFY_TOKEN:'fixture-test-verification',SOCIAL_IG_WEBHOOK_DISCARD_ENABLED:'true',SOCIAL_WEBHOOK_VERIFY_ENABLED:'true'};
+  let live=false,inserted=0;
+  registerMetaInbox(app,{express:{raw:()=>guard},env:settings,enabled:()=>live,verificationEnabled:()=>true,
+    store:{insert:async rows=>{inserted+=rows.length;}},requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard});
+  const post=routes.get('/api/webhooks/meta/:channel');
+  const body=Buffer.from(JSON.stringify(payload([{...event,recipient:{id}}],id,'instagram')));
+  const deliver=async sig=>{
+    const req={params:{channel:'instagram'},body,get:()=>sig};
+    const res={code:200,sendStatus(n){this.code=n;return this;}};
+    let allowed=false;post[1](req,res,()=>{allowed=true;});
+    if(allowed)await post.at(-1)(req,res);
+    return res.code;
+  };
+  assert.equal(await deliver(signature(body)),200);
+  assert.equal(await deliver(''),403);
+  live=true;assert.equal(await deliver(signature(body)),200);
+  assert.equal(inserted,0);
+  settings.SOCIAL_IG_WEBHOOK_DISCARD_ENABLED='false';
+  assert.equal(await deliver(signature(body)),200);
+  assert.equal(inserted,1);
+});

@@ -92,17 +92,44 @@ function subscriptionPageCursor(paging,endpoint) {
     return typeof cursor==='string' && cursor.length>0 && cursor.length<=2048 ? cursor : null;
   } catch {return null;}
 }
-async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch) {
+function instagramDiscardConfigured(env) {
+  return env.SOCIAL_IG_WEBHOOK_DISCARD_ENABLED==='true' &&
+    env.SOCIAL_WEBHOOK_VERIFY_ENABLED==='true' &&
+    env.SOCIAL_IG_ACCOUNT_ID===CONFIRMED_INSTAGRAM_ACCOUNT_ID &&
+    typeof env.SOCIAL_IG_VERIFY_TOKEN==='string' && env.SOCIAL_IG_VERIFY_TOKEN.length>=16;
+}
+const MUTATION_LOCK_ID = 'instagram-mutation-lock';
+const MUTATION_LEASE_MS = 90000;
+async function withInstagramMutation(collection, fn) {
+  const owner=nonce(), now=new Date(), expiresAt=new Date(now.getTime()+MUTATION_LEASE_MS);
+  try {
+    await collection.updateOne({_id:MUTATION_LOCK_ID,expiresAt:{$lte:now}},
+      {$set:{owner,expiresAt}},{upsert:true,maxTimeMS:5000});
+  } catch(error) {
+    if(error?.code===11000) throw new Error('META_ACTIVATION_BUSY');
+    throw error;
+  }
+  try {
+    if(Date.now()+5000>=expiresAt.getTime()) throw new Error('META_ACTIVATION_BUSY');
+    return await fn(expiresAt.getTime());
+  }
+  finally {
+    // Don't remove a newer lease if this one expired. A failed cleanup is bounded by expiry.
+    try {await collection.deleteOne({_id:MUTATION_LOCK_ID,owner},{maxTimeMS:5000});} catch {}
+  }
+}
+async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,{requireComplete=false,signal}={}) {
   if (c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID || credential?.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
       credential?.appId!==c.appId || credential?.scope!==scope(c)) throw new Error('META_ACCOUNT_MISMATCH');
   const token=decryptToken(credential.token,c);
   const proof=crypto.createHmac('sha256',c.secret).update(token).digest('hex');
   const endpoint=new URL(GRAPH+'/'+CONFIRMED_INSTAGRAM_ACCOUNT_ID+'/subscribed_apps');
-  const options={method:'GET',redirect:'error',signal:AbortSignal.timeout(12000),
+  const timeout=AbortSignal.timeout(12000);
+  const options={method:'GET',redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
     headers:{Authorization:'Bearer '+token,Accept:'application/json'}};
   const unknown={status:'unknown',accountId:c.accountId,appPresent:null,fields:null,messagesSubscribed:null};
   const cursors=new Set();
-  let after=null, unidentified=false;
+  let after=null, unidentified=false, match=null, canonicalFields=null, conflict=false;
   for (let page=0;page<5;page++) {
     // Rebuild every request against the fixed endpoint. Never forward Meta's paging URL or its other parameters.
     const url=new URL(endpoint);
@@ -120,32 +147,42 @@ async function getInstagramSubscription(c,credential,fetchImpl=globalThis.fetch)
       if(id===null) {unidentified=true;continue;}
       if(id!==c.appId) continue;
       const allFields=item.subscribed_fields;
-      const known=Array.isArray(allFields) && allFields.every(field=>typeof field==='string' && /^[a-z0-9_]{1,64}$/.test(field));
-      return {status:'subscribed',accountId:c.accountId,appPresent:true,
-        fields:known?[...new Set(allFields)].slice(0,32):null,messagesSubscribed:known?allFields.includes('messages'):null};
+      const fields=Array.isArray(allFields) && allFields.every(field=>typeof field==='string' && /^[a-z0-9_]{1,64}$/.test(field))
+        ? [...new Set(allFields)] : null;
+      const current={status:'subscribed',accountId:c.accountId,appPresent:true,
+        fields:fields?.slice(0,32)??null,messagesSubscribed:fields?.includes('messages')??null};
+      if(!requireComplete) return current;
+      const canonical=fields===null?null:JSON.stringify([...fields].sort());
+      if(match && canonicalFields!==canonical) conflict=true;
+      match=current;
+      canonicalFields=canonical;
     }
     const paging=data.paging;
     if(paging!=null && (typeof paging!=='object' || Array.isArray(paging))) return unknown;
-    if(paging?.next==null) return unidentified?unknown:{status:'not_subscribed',accountId:c.accountId,appPresent:false,fields:[],messagesSubscribed:false};
+    if(paging?.next==null) {
+      if(unidentified || conflict) return unknown;
+      return match??{status:'not_subscribed',accountId:c.accountId,appPresent:false,fields:[],messagesSubscribed:false};
+    }
     after=subscriptionPageCursor(paging,endpoint);
     if(after===null || cursors.has(after)) return unknown;
     cursors.add(after);
   }
   return unknown;
 }
-async function activateInstagramSubscription(c,credential,fetchImpl=globalThis.fetch) {
-  // Read before writing; never overwrite existing unrelated fields or ambiguous subscription.
-  const current=await getInstagramSubscription(c,credential,fetchImpl);
+async function activateInstagramSubscription(c,credential,fetchImpl=globalThis.fetch,{signal,beforePost=()=>{}}={}) {
+  const current=await getInstagramSubscription(c,credential,fetchImpl,{requireComplete:true,signal});
+  if(current.messagesSubscribed===null || !Array.isArray(current.fields)) throw new Error('META_SUBSCRIPTION_UNKNOWN');
+  if(current.fields.some(field=>field!=='messages')) throw new Error('META_SUBSCRIPTION_OTHER_FIELDS');
   if(current.messagesSubscribed===true) return current;
-  if(current.messagesSubscribed!==false || !Array.isArray(current.fields)) throw new Error('META_SUBSCRIPTION_UNKNOWN');
-  if(current.fields.length!==0) throw new Error('META_SUBSCRIPTION_OTHER_FIELDS');
   const token=decryptToken(credential.token,c);
   const proof=crypto.createHmac('sha256',c.secret).update(token).digest('hex');
   const endpoint=new URL(GRAPH+'/'+CONFIRMED_INSTAGRAM_ACCOUNT_ID+'/subscribed_apps');
   endpoint.searchParams.set('appsecret_proof',proof);
+  beforePost();
   let response;
+  const timeout=AbortSignal.timeout(12000);
   try {
-    response=await fetchImpl(endpoint.toString(),{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+    response=await fetchImpl(endpoint.toString(),{method:'POST',redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/x-www-form-urlencoded'},
       body:new URLSearchParams({subscribed_fields:'messages'}).toString()});
   } catch {throw new Error('META_ACTIVATION_UNCONFIRMED');}
@@ -159,9 +196,10 @@ async function activateInstagramSubscription(c,credential,fetchImpl=globalThis.f
   if(data?.success!==true) throw new Error('META_ACTIVATION_UNCONFIRMED');
   // Never retry a write automatically; POST success is not proof of subscription.
   let verified;
-  try {verified=await getInstagramSubscription(c,credential,fetchImpl);}
+  try {verified=await getInstagramSubscription(c,credential,fetchImpl,{requireComplete:true,signal});}
   catch {throw new Error('META_ACTIVATION_UNCONFIRMED');}
   if(verified.appPresent!==true || verified.messagesSubscribed!==true) throw new Error('META_ACTIVATION_UNCONFIRMED');
+  if(verified.fields.some(field=>field!=='messages')) throw new Error('META_SUBSCRIPTION_UNEXPECTED_FIELDS');
   return verified;
 }
 async function graphJson(fetchImpl,url,token,{preserveIds=false}={}) {
@@ -228,44 +266,50 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
   app.get('/api/admin/social/oauth/status',...guards,headers,async(req,res)=>{
     const canRemove=production(req);
     const c=enabled(req);
-    if(!c) return res.json({enabled:false,authorized:false,canRemove});
+    if(!c) return res.json({enabled:false,authorized:false,canRemove,canActivate:false});
     try {
       const row=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
         {projection:{_id:0,accountId:1,username:1,businessId:1,savedAt:1,expiresAt:1}});
       const authorized=Boolean(row?.savedAt && (!row.expiresAt || row.expiresAt>new Date()));
-      return res.json({enabled:true,authorized,canRemove,connection:authorized?row:null});
+      return res.json({enabled:true,authorized,canRemove,canActivate:authorized && instagramDiscardConfigured(env) && env.SOCIAL_INBOX_ENABLED!=='true',connection:authorized?row:null});
     } catch {return res.status(503).json({error:'OAuth status unavailable'});}
   });
-  let activationBusy=false;
   const subscriptionHandler=activate=>async(req,res)=>{
     if(activate && req.body?.confirm!=='messages') return res.status(400).json({code:'META_ACTIVATION_CONFIRM_REQUIRED'});
-    if(activate && (env.SOCIAL_WEBHOOK_VERIFY_ENABLED!=='true' ||
-        typeof env.SOCIAL_IG_VERIFY_TOKEN!=='string' || env.SOCIAL_IG_VERIFY_TOKEN.length<16)) {
-      return res.status(409).json({code:'META_WEBHOOK_NOT_CONFIGURED'});
-    }
+    const activationConfigError=()=>env.SOCIAL_INBOX_ENABLED==='true'?'META_INBOX_MUST_BE_DISABLED':
+      !instagramDiscardConfigured(env)?'META_WEBHOOK_NOT_CONFIGURED':null;
+    const configError=activate?activationConfigError():null;
+    if(configError) return res.status(409).json({code:configError});
     const c=enabled(req);
     if(!c) return res.status(503).json({code:'OAUTH_DISABLED_OR_NOT_CONFIGURED'});
     if(c.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID) return res.status(409).json({code:'META_ACCOUNT_MISMATCH'});
     if(!rateAllowed(req)) return res.status(429).json({code:'RATE_LIMITED'});
-    if(activate && activationBusy) return res.status(409).json({code:'META_ACTIVATION_BUSY'});
-    if(activate) activationBusy=true;
     try {
-      const credential=await collection('socialOAuthCredentials').findOne({_id:'instagram',scope:scope(c)},
-        {projection:{_id:0,scope:1,appId:1,accountId:1,token:1,savedAt:1,expiresAt:1}});
-      if(!credential?.savedAt || credential.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
-          (credential.expiresAt && credential.expiresAt<=new Date())) {
-        return res.status(409).json({code:'INSTAGRAM_NOT_CONNECTED'});
-      }
-      const result=await (activate?activateInstagramSubscription:getInstagramSubscription)(c,credential,fetchImpl);
+      const credentials=collection('socialOAuthCredentials');
+      const readOrActivate=async(leaseExpiresAt)=>{
+        const credential=await credentials.findOne({_id:'instagram',scope:scope(c)},
+          {projection:{_id:0,scope:1,appId:1,accountId:1,token:1,savedAt:1,expiresAt:1}});
+        if(!credential?.savedAt || credential.accountId!==CONFIRMED_INSTAGRAM_ACCOUNT_ID ||
+            (credential.expiresAt && credential.expiresAt<=new Date())) throw new Error('INSTAGRAM_NOT_CONNECTED');
+        if(!activate) return getInstagramSubscription(c,credential,fetchImpl);
+        const signal=AbortSignal.timeout(40000);
+        return activateInstagramSubscription(c,credential,fetchImpl,{signal,beforePost:()=>{
+          const error=activationConfigError();
+          if(error) throw new Error(error);
+          if(signal.aborted || Date.now()+12000>=leaseExpiresAt) throw new Error('META_ACTIVATION_UNCONFIRMED');
+        }});
+      };
+      const result=await (activate?withInstagramMutation(credentials,readOrActivate):readOrActivate());
       return res.json(result);
     } catch(error) {
-      const safeCodes=new Set(['META_ACCOUNT_MISMATCH','META_TOKEN_DECRYPT_FAILED','META_TOKEN_INVALID',
+      const conflict=['META_ACCOUNT_MISMATCH','META_SUBSCRIPTION_UNKNOWN','META_SUBSCRIPTION_OTHER_FIELDS',
+        'META_WEBHOOK_NOT_CONFIGURED','META_INBOX_MUST_BE_DISABLED','META_ACTIVATION_BUSY','INSTAGRAM_NOT_CONNECTED'];
+      const safeCodes=new Set([...conflict,'META_TOKEN_DECRYPT_FAILED','META_TOKEN_INVALID',
         'META_PERMISSION_DENIED','META_RATE_LIMITED','META_REQUEST_REJECTED','META_TIMEOUT','META_API_UNAVAILABLE','META_INVALID_RESPONSE',
-        'META_SUBSCRIPTION_UNKNOWN','META_SUBSCRIPTION_OTHER_FIELDS','META_ACTIVATION_UNCONFIRMED']);
+        'META_SUBSCRIPTION_UNEXPECTED_FIELDS','META_ACTIVATION_UNCONFIRMED']);
       const code=safeCodes.has(error?.message)?error.message:'META_API_UNAVAILABLE';
-      const status=['META_ACCOUNT_MISMATCH','META_SUBSCRIPTION_UNKNOWN','META_SUBSCRIPTION_OTHER_FIELDS'].includes(code)?409:502;
-      return res.status(status).json({code});
-    } finally {if(activate) activationBusy=false;}
+      return res.status(conflict.includes(code)?409:502).json({code});
+    }
   };
   app.get('/api/admin/social/oauth/subscription',...guards,headers,subscriptionHandler(false));
   app.post('/api/admin/social/oauth/subscription',...guards,headers,subscriptionHandler(true));
@@ -302,20 +346,25 @@ function registerMetaOAuth(app,{env=process.env,production,collection,requireInv
       if(req.query.error || typeof req.query.code!=='string' || !req.query.code || req.query.code.length>16000) return finish('cancelled');
       const verified=await exchangeAndVerify(c,req.query.code,fetchImpl);
       // Neither a newer start nor local removal may be undone by this callback.
-      const result=await credentials.replaceOne({_id:'instagram',attempt},{_id:'instagram',...verified});
+      const result=await withInstagramMutation(credentials,()=>credentials.replaceOne({_id:'instagram',attempt},{_id:'instagram',...verified},{maxTimeMS:5000}));
       return finish(result.matchedCount===1?'saved':'invalid');
     } catch(error) {
       if (error?.message==='META_ASSET_MISMATCH') return finish('asset_mismatch');
       if (error?.message==='META_PERMISSION_MISMATCH') return finish('permission_mismatch');
+      if (error?.message==='META_ACTIVATION_BUSY') return finish('busy');
       return finish('failed');
     }
   });
   app.delete('/api/admin/social/oauth/connection',...guards,headers,async(req,res)=>{
     if(!production(req)) return res.sendStatus(404);
     try {
-      await collection('socialOAuthCredentials').deleteOne({_id:'instagram'});
+      const credentials=collection('socialOAuthCredentials');
+      await withInstagramMutation(credentials,()=>credentials.deleteOne({_id:'instagram'},{maxTimeMS:5000}));
       return res.json({removed:true});
-    } catch {return res.status(503).json({error:'OAuth removal unavailable'});}
+    } catch(error) {
+      if(error?.message==='META_ACTIVATION_BUSY') return res.status(409).json({code:'META_ACTIVATION_BUSY'});
+      return res.status(503).json({error:'OAuth removal unavailable'});
+    }
   });
 }
-module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,decryptToken,getInstagramSubscription,activateInstagramSubscription,exchangeAndVerify,registerMetaOAuth};
+module.exports={CALLBACK,REDIRECT,config,scope,loginUrl,readCookie,encryptToken,decryptToken,getInstagramSubscription,activateInstagramSubscription,exchangeAndVerify,instagramDiscardConfigured,registerMetaOAuth};

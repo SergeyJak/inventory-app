@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const { instagramDiscardConfigured } = require('./social-meta-oauth');
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PATH = '/api/webhooks/meta/:channel';
@@ -135,8 +136,12 @@ function registerMetaInbox(app, { express, env = process.env, enabled, verificat
     return config ? [{ channel, accountId: config.accountId }] : [];
   });
   const noCache = (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
+  const discardRequested = req => req.params.channel==='instagram' && env.SOCIAL_IG_WEBHOOK_DISCARD_ENABLED==='true';
+  const deliveryEnabled = req => discardRequested(req)
+    ? verificationEnabled(req) && instagramDiscardConfigured(env)
+    : available(req);
   const requireWebhook = (req, res, next) => {
-    if (!available(req) || !configured(req.params.channel)) return res.sendStatus(404);
+    if (!deliveryEnabled(req) || !configured(req.params.channel)) return res.sendStatus(404);
     next();
   };
   // Mount before the general JSON parser; the signature covers the original bytes.
@@ -155,6 +160,8 @@ function registerMetaInbox(app, { express, env = process.env, enabled, verificat
     try {
       rows = normalizeEvents(JSON.parse(req.body.toString('utf8')), req.params.channel, config.accountId);
     } catch { return res.sendStatus(400); }
+    // Acknowledge verified events in test mode without persisting any payload, even if inbox is also enabled by mistake.
+    if (discardRequested(req)) return res.sendStatus(200);
     try {
       await store.insert(rows);
       return res.sendStatus(200);
