@@ -24,7 +24,7 @@ function isPreviewCollection(name) {
 function isProductionBackupCollection(name) {
   // Meta messages expire separately and must not persist in longer-lived exports.
   return typeof name === 'string' && Boolean(name) && !name.startsWith('system.') &&
-    !isPreviewCollection(name) && name !== 'socialInboxMessages';
+    !isPreviewCollection(name) && !['socialInboxMessages', 'socialOAuthStates', 'socialOAuthCredentials'].includes(name);
 }
 
 function assertSafeRestoreTarget(name) {
