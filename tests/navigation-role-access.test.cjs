@@ -42,6 +42,7 @@ const adminOnly = [
   'visitor-activity',
   'assistant-questions',
   'reviews',
+  'social-manager',
   'backups',
 ];
 
