@@ -22,6 +22,38 @@
     if (!res.ok) throw new Error(res.status === 429 ? 'Лимит запросов. Попробуйте позже.' : 'Запрос не выполнен (' + res.status + ')');
     return res.json();
   }
+  const oauthStatus = $('social-oauth-status'), oauthConnect = $('social-oauth-connect'), oauthRemove = $('social-oauth-remove');
+  const oauthResult = new URLSearchParams(location.search).get('meta_oauth');
+  const oauthMessages = {saved:'Токен сохранён. Получение сообщений ещё не проверено.',invalid:'Сессия подключения истекла или недействительна.',cancelled:'Подключение отменено.',asset_mismatch:'Meta вернула другой бизнес-портфель или аккаунт. Проверьте настройки.',permission_mismatch:'Meta не выдала нужные права или выдала лишние. Проверьте конфигурацию подключения.',failed:'Не удалось получить или проверить токен.'};
+  if (oauthResult) history.replaceState(null,'',location.pathname);
+  let oauthCapabilities = {};
+  function updateOAuthControls(pending = false) {
+    oauthConnect.disabled = pending || oauthCapabilities.enabled !== true;
+    oauthRemove.disabled = pending || oauthCapabilities.canRemove !== true;
+  }
+  async function loadOAuth() {
+    try {
+      const result = await request('/api/admin/social/oauth/status');
+      oauthCapabilities = result;
+      updateOAuthControls();
+      oauthStatus.textContent = (oauthMessages[oauthResult] || '') + ' ' + (!result.enabled ? 'OAuth отключён или не настроен.' : result.authorized ? 'Сохранена авторизация @' + result.connection.username + ' (ID ' + result.connection.accountId + '). Действительность токена и webhook ещё не проверены.' : 'Нет сохранённой авторизации.');
+    } catch (error) {oauthStatus.textContent=error.message;}
+  }
+  oauthConnect.addEventListener('click',async()=>{
+    updateOAuthControls(true);
+    try {
+      const result=await request('/api/admin/social/oauth/start',{method:'POST'});
+      const url=new URL(result.url);
+      if(url.origin!=='https://www.facebook.com'||url.pathname!=='/dialog/oauth') throw new Error('Недопустимый URL');
+      location.assign(url.href);
+    } catch(error){oauthStatus.textContent=error.message;updateOAuthControls();}
+  });
+  oauthRemove.addEventListener('click',async()=>{
+    if(!confirm('Удалить локальный токен? Для полного отзыва доступа удалите приложение в Meta.')) return;
+    updateOAuthControls(true);
+    try{await request('/api/admin/social/oauth/connection',{method:'DELETE'});location.replace('/social-manager');}
+    catch(error){oauthStatus.textContent=error.message;updateOAuthControls();}
+  });
   let inboxBusy = false, inboxCursor = null;
   const inboxGroups = new Map(), inboxIds = new Set();
   const more = $('social-inbox-more'), refresh = $('social-inbox-refresh');
@@ -143,7 +175,9 @@
       enabled = result.draftEnabled === true;
       $('social-ai-state').textContent = enabled ? 'AI-генерация доступна.' : 'AI-генерация отключена на сервере.';
       $('social-status').textContent = enabled ? 'AI готов. Отправка отключена.' : 'AI отключён. Ручные черновики доступны.';
-      $('social-root').hidden = false; refreshControls(); await loadInbox();
+      $('social-root').hidden = false; refreshControls();
+      if(oauthResult) document.querySelector('[data-section="settings"]').click();
+      await Promise.all([loadInbox(),loadOAuth()]);
     } catch (error) {
       $('social-status').textContent = error.message;
       if (error.message !== 'Нет доступа') { $('social-root').hidden = false; refreshControls(); }

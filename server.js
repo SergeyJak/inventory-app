@@ -1766,6 +1766,8 @@ registerMetaInbox(app, {
   express,
   enabled: req => process.env.SOCIAL_INBOX_ENABLED === 'true'
     && isProductionRailwayEnvironment() && requestHost(req) === INVENTORY_HOST && Boolean(db),
+  verificationEnabled: req => process.env.SOCIAL_WEBHOOK_VERIFY_ENABLED === 'true'
+    && isProductionRailwayEnvironment() && requestHost(req) === INVENTORY_HOST && Boolean(db),
   store: socialInboxStore,
   requireInventoryHost, requireAuth, requireAdmin,
 });
@@ -2120,6 +2122,13 @@ require('./social-manager').registerSocialManager(app, {
   isEnabled: req => process.env.SOCIAL_DRAFT_ENABLED === 'true'
     && isProductionRailwayEnvironment() && !isRailwayPreviewHost(requestHost(req)),
   rateAllowed: req => assistantRateAllowed(req, 'social-draft', 5),
+});
+
+require('./social-meta-oauth').registerMetaOAuth(app, {
+  production: req => isProductionRailwayEnvironment() && requestHost(req) === INVENTORY_HOST && Boolean(db),
+  collection: name => db.collection(name),
+  requireInventoryHost, requireAuth, requireAdmin,
+  rateAllowed: req => assistantRateAllowed(req, 'social-oauth', 5),
 });
 
 registerReviews(app, {

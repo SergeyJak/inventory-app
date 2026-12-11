@@ -101,3 +101,16 @@ test('cursor paginates equal timestamps and rejects malformed tokens', async () 
   assert.equal(decodeInboxCursor('bad'),null);
   assert.equal(decodeInboxCursor([a.nextCursor]),null);
 });
+
+test('verification-only mode accepts challenge without enabling event storage',async()=>{
+  const routes=new Map(), app={get:(p,...h)=>routes.set('GET '+p,h),post:(p,...h)=>routes.set('POST '+p,h),delete(){}};
+  const guard=()=>{};
+  registerMetaInbox(app,{express:{raw:()=>guard},env,enabled:()=>false,verificationEnabled:()=>true,
+    store:{insert:async()=>assert.fail('event storage must remain disabled')},requireInventoryHost:guard,requireAuth:guard,requireAdmin:guard});
+  const response=()=>({code:200,sendStatus(n){this.code=n;return this;},type(){return this;},send(v){this.body=v;return this;}});
+  const get=routes.get('GET /api/webhooks/meta/:channel').at(-1);
+  let res=response();get({params:{channel:'facebook'},query:{'hub.mode':'subscribe','hub.verify_token':env.SOCIAL_FB_VERIFY_TOKEN,'hub.challenge':'123'}},res);assert.equal(res.body,'123');
+  res=response();get({params:{channel:'facebook'},query:{'hub.mode':'subscribe','hub.verify_token':'wrong','hub.challenge':'123'}},res);assert.equal(res.code,403);
+  const post=routes.get('POST /api/webhooks/meta/:channel');
+  res=response();post[1]({params:{channel:'facebook'}},res,()=>assert.fail('disabled'));assert.equal(res.code,404);
+});

@@ -127,7 +127,7 @@ function createInboxStore(collectionProvider) {
   };
 }
 
-function registerMetaInbox(app, { express, env = process.env, enabled, store, requireInventoryHost, requireAuth, requireAdmin }) {
+function registerMetaInbox(app, { express, env = process.env, enabled, verificationEnabled = () => false, store, requireInventoryHost, requireAuth, requireAdmin }) {
   const configured = channel => configFor(env, channel);
   const available = req => enabled(req);
   const accounts = () => CHANNELS.flatMap(channel => {
@@ -140,8 +140,9 @@ function registerMetaInbox(app, { express, env = process.env, enabled, store, re
     next();
   };
   // Mount before the general JSON parser; the signature covers the original bytes.
-  app.get(PATH, noCache, requireWebhook, (req, res) => {
+  app.get(PATH, noCache, (req, res) => {
     const config = configured(req.params.channel);
+    if ((!available(req) && !verificationEnabled(req)) || !config) return res.sendStatus(404);
     const challenge = req.query['hub.challenge'];
     if (req.query['hub.mode'] !== 'subscribe' || !equalStrings(req.query['hub.verify_token'], config.token) ||
         typeof challenge !== 'string' || !/^[0-9]{1,100}$/.test(challenge)) return res.sendStatus(403);
