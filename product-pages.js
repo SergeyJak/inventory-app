@@ -40,6 +40,16 @@ function schema(model, locale, data, canonical) {
       availability: 'https://schema.org/InStock',
       url: canonical,
     }));
+  // Google Product snippets require an offer, review, or aggregate rating.
+  // Keep the product page indexable without advertising an unverified price.
+  if (!availableOffers.length) return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${canonical}#webpage`,
+    url: canonical,
+    inLanguage: locale,
+    name: copy.name,
+  };
   const productSchema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
@@ -52,7 +62,6 @@ function schema(model, locale, data, canonical) {
     sku: data.stock.map(product => product.id).join(', ') || undefined,
   };
   // Never publish price/availability from sold-out variants or placeholder data.
-  // With no currently available priced variant, omit offers entirely.
   // Historical sold-out prices can otherwise produce misleading Google price snippets.
   if (availableOffers.length === 1) productSchema.offers = availableOffers[0];
   else if (availableOffers.length > 1) {
