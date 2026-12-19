@@ -41,6 +41,31 @@ assert.equal(offer('mini3', [
   product('invalid', 'Мини 3', 0, true),
 ]), undefined, 'Zero-priced variant is not a valid offer');
 
+// Unavailable or unpriced models must not emit an incomplete Product entity.
+for (const locale of ['ru', 'en']) {
+  for (const [modelId, type] of [['light2','Лайт 2'], ['mini3','Мини 3'], ['miniPro','Мини 3 Про'], ['street','Street']]) {
+    const model = pages.findById(modelId);
+    const sold = product('sold', type, 45, false);
+    const unpriced = product('unpriced', type, 0, true);
+    for (const inventory of [[], [sold], [sold, unpriced]]) {
+      const page = pages.pageOptions(model, locale, inventory);
+      const data = page.structuredData;
+      assert.equal(data['@type'], 'WebPage');
+      assert.equal(data.url, page.canonicalUrl);
+      assert.equal(data.inLanguage, locale);
+      assert.equal(data.name, page.copy.name);
+      assert.equal(data.offers, undefined);
+      assert.equal(data.review, undefined);
+      assert.equal(data.aggregateRating, undefined);
+    }
+    const restored = pages.pageOptions(model, locale, [sold, unpriced, product('restocked', type, 150, true)]);
+    assert.equal(restored.structuredData['@type'], 'Product');
+    assert.equal(restored.structuredData.offers['@type'], 'Offer');
+    assert.equal(restored.structuredData.offers.price, '150');
+    assert.equal(restored.structuredData.offers.availability, 'https://schema.org/InStock');
+  }
+}
+
 for (const color of ['Фиолетовый', 'Лиловый', 'Purple', 'Lilac']) {
   const page = pages.pageOptions(pages.findById('mini3'), 'ru', [
     { id: 'mini3-lilac', productType: 'Мини 3', color, sellPrice: 155, inStock: true },
