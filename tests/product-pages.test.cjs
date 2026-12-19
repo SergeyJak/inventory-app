@@ -141,12 +141,18 @@ async function main() {
       assert.strictEqual(boot.initial.model.id, model.id);
       assert.strictEqual(boot.route.slug, slug);
       const schema = JSON.parse(text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
-      assert.strictEqual(schema['@type'], 'Product');
       assert.strictEqual(schema.name, copy.name);
       assert.strictEqual(schema.url, canonical);
-      assert.deepStrictEqual(schema.brand, { '@type': 'Brand', name: 'Yandex' });
-      assert.doesNotMatch(JSON.stringify(schema), /"(?:gtin\d*|ean|upc|mpn|aggregateRating|review)":/i);
-      assert.ok(schema.image.every(image => Object.values(model.images).flat().some(asset => image.endsWith(asset))));
+      if (model.id === 'street') {
+        assert.strictEqual(schema['@type'], 'WebPage');
+        assert.strictEqual(schema.inLanguage, locale);
+        assert.strictEqual(schema.offers, undefined);
+      } else {
+        assert.strictEqual(schema['@type'], 'Product');
+        assert.deepStrictEqual(schema.brand, { '@type': 'Brand', name: 'Yandex' });
+        assert.doesNotMatch(JSON.stringify(schema), /"(?:gtin\d*|ean|upc|mpn|aggregateRating|review)":/i);
+        assert.ok(schema.image.every(image => Object.values(model.images).flat().some(asset => image.endsWith(asset))));
+      }
       assert.ok(text.includes(`id="hero-image" src="/${boot.initial.color.image}" alt="${copy.name},`));
       assert.doesNotMatch(text, /id="hero-image"[^>]*alt="[^"]*undefined/i, "image alt must not contain undefined");
       if (model.id === 'street') assert.strictEqual(schema.offers, undefined, 'sold-out model must not publish historical price');
@@ -171,7 +177,29 @@ async function main() {
     const outOfStock = await request('/ru/yandex-station-street');
     assert.match(outOfStock.text, /Сейчас нет в наличии/);
     const outOfStockSchema = JSON.parse(outOfStock.text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+    assert.strictEqual(outOfStockSchema['@type'], 'WebPage');
     assert.strictEqual(outOfStockSchema.offers, undefined, 'out-of-stock rich result must omit stale prices');
+    // Simulate sell-out and restock in the isolated local fixture, without changing production.
+    try {
+      write('products.json', products.map(p => p.id === 'lite' ? { ...p, lots: [{ qty: 0 }] } : p));
+      for (const locale of ['ru', 'en']) {
+        const { res, text } = await request('/' + locale + '/yandex-station-lite-2');
+        assert.strictEqual(res.status, 200);
+        assert.ok(text.includes('rel="canonical" href="https://heysmart.lv/' + locale + '/yandex-station-lite-2"'));
+        assert.match(text, locale === 'ru' ? /Сейчас нет в наличии/ : /Currently unavailable/);
+        const schema = JSON.parse(text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+        assert.strictEqual(schema['@type'], 'WebPage');
+        assert.strictEqual(schema.offers, undefined);
+      }
+    } finally { write('products.json', products); }
+    for (const locale of ['ru', 'en']) {
+      const { res, text } = await request('/' + locale + '/yandex-station-lite-2');
+      assert.strictEqual(res.status, 200);
+      const schema = JSON.parse(text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+      assert.strictEqual(schema['@type'], 'Product');
+      assert.strictEqual(schema.offers.price, '100');
+      assert.strictEqual(schema.offers.availability, 'https://schema.org/InStock');
+    }
     const unknown = await request('/ru/yandex-station-nope');
     assert.strictEqual(unknown.res.status, 404); assert.match(unknown.text, /noindex/);
     const knownRedirect = await request('/en?model=mini3&color=0');
