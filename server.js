@@ -1119,6 +1119,7 @@ const CATALOG_INITIAL_PRODUCTS = [
   ] },
   { id: 'midi', aliases: ['миди', 'midi'], title: 'Станция Миди', line: 'Станция для большой комнаты, фильмов, музыки и семейных сценариев.', colors: [
     { key: 'black', aliases: ['черн', 'чёрн', 'графит', 'black', 'graphite'], image: 'images/catalog/midi/black/01.png', label: 'чёрный' },
+    { key: 'gray', aliases: ['сер', 'сереб', 'grey'], image: 'images/catalog/midi/gray/01.png', label: 'серый' },
   ] },
   { id: 'street', aliases: ['стрит', 'street'], title: 'Станция Стрит', line: 'Портативная умная колонка для музыки дома и на улице.', colors: [
     { key: 'green', aliases: ['зелен', 'зелён', 'олив'], image: 'images/catalog/street/green/01.webp', label: 'зелёный' },
@@ -1141,8 +1142,8 @@ function normalizeCatalogText(value) {
 function firstCatalogProduct(publicProducts) {
   for (const model of CATALOG_INITIAL_PRODUCTS) {
     const products = productsForCatalogModel(publicProducts, model);
-    for (const color of model.colors) {
-      const product = productForCatalogColor(products, color);
+    for (const color of catalogModelColors(model, products)) {
+      const product = color.product || productForCatalogColor(products, color);
       if (product) return { model, color, product, price: Number(product.sellPrice) || 0 };
     }
   }
@@ -1162,6 +1163,22 @@ function productForCatalogColor(products, color) {
     const haystack = normalizeCatalogText([product.color, product.label, product.productType].join(' '));
     return [color.key, ...color.aliases].some(alias => haystack.includes(normalizeCatalogText(alias)));
   }) || null;
+}
+
+function catalogModelColors(model, products) {
+  const fallback = new Map();
+  for (const product of products) {
+    if (!product.inStock || model.colors.some(color => productForCatalogColor([product], color))) continue;
+    const label = String(product.color || '').trim();
+    const key = normalizeCatalogText(label).replace(/ +/g, '-');
+    const price = Number(product.sellPrice);
+    if (!key || !Number.isFinite(price) || price <= 0) continue;
+    const colorKey = 'stock-' + key;
+    if (!fallback.has(colorKey) || price < Number(fallback.get(colorKey).product.sellPrice)) {
+      fallback.set(colorKey, { key: colorKey, label, image: 'images/catalog/photo-unavailable.svg', product });
+    }
+  }
+  return [...model.colors, ...fallback.values()];
 }
 
 function requestedCatalogProduct(publicProducts, query = {}) {
@@ -1402,8 +1419,8 @@ function renderStockedCatalogColors(initial, publicProducts, locale) {
   if (!model || !Array.isArray(publicProducts)) return '';
   const stocked = productsForCatalogModel(publicProducts, model).filter(item => item.inStock);
   let displayed = 0;
-  return model.colors.map(color => {
-    const product = productForCatalogColor(stocked, color);
+  return catalogModelColors(model, stocked).map(color => {
+    const product = color.product || productForCatalogColor(stocked, color);
     if (!product) return '';
     const colorIndex = displayed++;
     const active = color.key === initial?.color?.key;
@@ -1425,10 +1442,14 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
   const colorKey = initial?.color?.key;
   const initialColor = colorKey ? (text(`colors.${colorKey}`) || initial?.color?.label || colorNames[locale]?.[colorKey] || colorKey) : '';
   const heading = locale === 'en' ? 'Buy Yandex smart speakers with Alice in Riga and Latvia' : 'Купить колонку Алиса в Риге и Латвии';
+  const midiModel = CATALOG_INITIAL_PRODUCTS.find(model => model.id === 'midi');
+  const midiProducts = productsForCatalogModel(products || [], midiModel);
+  const midiColor = catalogModelColors(midiModel, midiProducts).find(color =>
+    color.product || productForCatalogColor(midiProducts, color)) || midiModel.colors[0];
   const purchasePrice = page.model || !products ? Infinity : Math.min(...products
     .filter(product => product.inStock && CATALOG_INITIAL_PRODUCTS.some(model =>
       productsForCatalogModel([product], model).length &&
-      model.colors.some(color => productForCatalogColor([product], color))))
+      catalogModelColors(model, [product]).some(color => color.product || productForCatalogColor([product], color))))
     .map(product => Number(product.sellPrice))
     .filter(price => Number.isFinite(price) && price > 0));
   const hasPurchasePrice = Number.isFinite(purchasePrice);
@@ -1449,7 +1470,8 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
     .replace(/__PRODUCT_LIGHT2_URL__/g, `/${locale}/yandex-station-lite-2`)
     .replace(/__PRODUCT_MINI3_URL__/g, `/${locale}/yandex-station-mini-3`)
     .replace(/__PRODUCT_MINIPRO_URL__/g, `/${locale}/yandex-station-mini-3-pro`)
-    .replace(/__PRODUCT_MIDI_URL__/g, `/${locale}#model=midi&color=black`)
+    .replace(/__PRODUCT_MIDI_URL__/g, `/${locale}#model=midi&color=${encodeURIComponent(midiColor.key)}`)
+    .replace(/__QUICK_MIDI_IMAGE__/g, `/${escapeHtml(midiColor.image)}`)
     .replace(/__PRODUCT_STREET_URL__/g, `/${locale}/yandex-station-street`)
     .replace(/__QUICK_(LIGHT2|MINI3|MINIPRO|MIDI|STREET)_OFFER__/g, (_, key) =>
       quickOfferHtml({ LIGHT2: 'light2', MINI3: 'mini3', MINIPRO: 'miniPro', MIDI: 'midi', STREET: 'street' }[key], products, locale))

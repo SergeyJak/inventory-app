@@ -240,6 +240,25 @@ test.describe('HeySmart storefront safety net', () => {
     });
   }
 
+  test('gray Midi remains selectable when no black Midi is stocked', async ({ page }) => {
+    await page.route('**/api/public/products', route => route.fulfill({ json: { products: [
+      { id: 'midi-gray', productType: 'Миди', color: 'Серый', sellPrice: 220, inStock: true },
+      { id: 'midi-orange', productType: 'Миди', color: 'Оранжевый', sellPrice: 225, inStock: true },
+    ] } }));
+    await page.goto('/ru');
+    const card = page.locator('[data-quick-model="midi"] h3 a');
+    await expect(card).toHaveAttribute('href', '/ru#model=midi&color=gray');
+    await card.click();
+    await expect(page.locator('#model-title')).toContainText('Миди');
+    await expect(page.locator('#model-price')).toHaveText('220 €');
+    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/midi/gray/01.png');
+    const alternate = page.locator('#color-gallery .thumb').filter({ hasText: 'Оранжевый' });
+    await expect(alternate).toContainText(/В наличии/i);
+    await alternate.click();
+    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/photo-unavailable.svg');
+    await expect(page.locator('#model-price')).toHaveText('225 €');
+  });
+
   test('Mini 3 violet is selectable alongside gray when both variants are stocked', async ({ page }) => {
     await page.route('**/api/public/products', route => route.fulfill({ json: { products: [
       { id: 'mini3-gray', productType: 'Мини 3', color: 'Серый', sellPrice: 150, inStock: true },
