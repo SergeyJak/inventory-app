@@ -97,7 +97,7 @@ const streetPage = pages.pageOptions(pages.findById('street'), 'ru', [
 assert.equal(streetPage.initial.color.key, 'black');
 assert.equal(streetPage.initial.product.id, 'street-black');
 assert.equal(streetPage.initial.price, 180);
-assert.ok(streetPage.initial.color.image.endsWith('/street/black/02.png'));
+assert.ok(streetPage.initial.color.image.endsWith('/street/black/gallery-front.webp'));
 
 // Actual warehouse naming: Mini Pro / Голубой must resolve to blue Mini 3 Pro.
 const blueMiniPro = pages.pageOptions(pages.findById('miniPro'), 'ru', [
@@ -106,7 +106,7 @@ const blueMiniPro = pages.pageOptions(pages.findById('miniPro'), 'ru', [
 assert.equal(blueMiniPro.initial.product.id, 'mini-pro-blue');
 assert.equal(blueMiniPro.initial.color.key, 'blue');
 assert.equal(blueMiniPro.initial.price, 180);
-assert.ok(blueMiniPro.initial.color.image.endsWith('/mini-pro/blue/01.webp'));
+assert.ok(blueMiniPro.initial.color.image.endsWith('/mini-pro/blue/gallery-front.webp'));
 assert.equal(blueMiniPro.structuredData.offers.price, '180');
 
 
