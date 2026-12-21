@@ -1,0 +1,3 @@
+# Catalog photo sources
+- Gray Yandex Station Midi, YNDX-00054GRY: front three-quarter product render from the [Irshad product image](https://storage.irshad.az/products/resized/nmtGJYQqERQErKS3H1D4YdNsUaJztsvgES70Xjac.png), native 540 px. Top and rear are the original 1000 px product images from the [YNDX-00054GRY catalog listing](https://www.vseinstrumenti.ru/product/umnaya-kolonka-yandeks-yandex-stantsiya-midi-golos-p-alisa-seryj-24w-1-0-bt-wi-fi-10-m-yndx-00054gry-1988581-16758083/), image IDs 183020375 and 183020369 respectively. No synthesized views or enlargement.
+- Violet Yandex Station Mini 3: retouched background of the existing storefront image, preserving the product view and finish; now served as a local WebP with alpha.

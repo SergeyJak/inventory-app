@@ -200,7 +200,7 @@ async function run() {
   response = await request('/ru/yandex-station-mini-3?color=violet');
   assert.equal(response.status, 200, 'violet Mini 3 product page should render');
   const mini3Html = await response.text();
-  assert.ok(mini3Html.includes('id="hero-image" src="/images/catalog/mini-3/violet/02.jpg"'));
+  assert.ok(mini3Html.includes('id="hero-image" src="/images/catalog/mini-3/violet/transparent.webp"'));
   assert.match(mini3Html, /id="model-price">140 €/);
   assert.ok(mini3Html.toLowerCase().includes('фиолетовый'), 'server HTML should name violet stock');
 

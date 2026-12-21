@@ -72,7 +72,7 @@ for (const color of ['Фиолетовый', 'Лиловый', 'Purple', 'Lilac'
   ]);
   assert.equal(page.initial.color.key, 'violet', `Mini 3 color ${color} resolves to violet`);
   assert.equal(page.initial.price, 155, 'Violet offer price comes from inventory');
-  assert.ok(page.structuredData.image.some(url => url.endsWith('/images/catalog/mini-3/violet/02.jpg')));
+  assert.ok(page.structuredData.image.some(url => url.endsWith('/images/catalog/mini-3/violet/transparent.webp')));
   assert.equal(page.structuredData.offers.price, '155');
 }
 
@@ -88,7 +88,7 @@ assert.equal(violetPage.initial.color.key, 'violet');
 assert.equal(violetPage.initial.price, 140);
 assert.equal(violetPage.initial.product.id, 'mini3-violet');
 assert.equal(violetPage.structuredData.offers.lowPrice, '140');
-assert.ok(violetPage.initial.color.image.endsWith('/mini-3/violet/02.jpg'));
+assert.ok(violetPage.initial.color.image.endsWith('/mini-3/violet/transparent.webp'));
 
 const streetPage = pages.pageOptions(pages.findById('street'), 'ru', [
   { id: 'street-black', productType: 'Street', color: 'Чёрный', sellPrice: 180, inStock: true },

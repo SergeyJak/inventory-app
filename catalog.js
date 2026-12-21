@@ -81,7 +81,7 @@ const PHOTO_MODELS = [
     photos: [
       { colorKey: 'gray', photos: ['/images/catalog/mini-3/gray/01.webp'], aliases: ['сер', 'сереб'], transparent: true },
       { colorKey: 'black', photos: ['/images/catalog/1000139772-1.png'], aliases: ['черн', 'чёрн', 'black'], transparent: true },
-      { colorKey: 'violet', photos: ['/images/catalog/mini-3/violet/02.jpg'], aliases: ['фиолет', 'лилов', 'purple', 'lilac'], transparent: true },
+      { colorKey: 'violet', photos: ['/images/catalog/mini-3/violet/transparent.webp'], aliases: ['фиолет', 'лилов', 'purple', 'lilac'], transparent: true },
     ],
   },
   {
@@ -103,7 +103,7 @@ const PHOTO_MODELS = [
     wash: '#f3f4f7',
     photos: [
       { colorKey: 'black', photos: ['/images/catalog/midi/black/01.png'], aliases: ['черн', 'чёрн', 'графит', 'black', 'graphite'] },
-      { colorKey: 'gray', photos: ['/images/catalog/midi/gray/01.png'], aliases: ['сер', 'сереб', 'grey'] },
+      { colorKey: 'gray', photos: ['/images/catalog/midi/gray/front.webp', '/images/catalog/midi/gray/back.webp', '/images/catalog/midi/gray/top.webp'], aliases: ['сер', 'сереб', 'grey'], transparent: true },
     ],
   },
   {

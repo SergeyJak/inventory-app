@@ -1109,7 +1109,7 @@ const CATALOG_INITIAL_PRODUCTS = [
   { id: 'mini3', aliases: ['мини 3', 'mini 3', 'mini3'], title: 'Станция Мини 3', line: 'Компактная колонка с более уверенным звуком для кухни, спальни или гостиной.', colors: [
     { key: 'gray', aliases: ['сер', 'сереб'], image: 'images/catalog/mini-3/gray/01.webp', label: 'серый' },
     { key: 'black', aliases: ['черн', 'чёрн', 'black'], image: 'images/catalog/1000139772-1.png', label: 'чёрный' },
-    { key: 'violet', aliases: ['фиолет', 'лилов', 'purple', 'lilac'], image: 'images/catalog/mini-3/violet/01.png', label: 'фиолетовый' },
+    { key: 'violet', aliases: ['фиолет', 'лилов', 'purple', 'lilac'], image: 'images/catalog/mini-3/violet/transparent.webp', label: 'фиолетовый' },
   ] },
   { id: 'miniPro', aliases: ['мини 3 про', 'мини про', 'mini 3 pro', 'mini3 pro', 'mini pro', 'minipro'], title: 'Станция Мини 3 Про', line: 'Колонка для умного дома с насыщенным звуком и управлением совместимыми устройствами.', colors: [
     { key: 'green', aliases: ['зелен', 'зелён'], image: 'images/catalog/mini-pro/green/01.webp', label: 'зелёный' },
@@ -1119,7 +1119,7 @@ const CATALOG_INITIAL_PRODUCTS = [
   ] },
   { id: 'midi', aliases: ['миди', 'midi'], title: 'Станция Миди', line: 'Станция для большой комнаты, фильмов, музыки и семейных сценариев.', colors: [
     { key: 'black', aliases: ['черн', 'чёрн', 'графит', 'black', 'graphite'], image: 'images/catalog/midi/black/01.png', label: 'чёрный' },
-    { key: 'gray', aliases: ['сер', 'сереб', 'grey'], image: 'images/catalog/midi/gray/01.png', label: 'серый' },
+    { key: 'gray', aliases: ['сер', 'сереб', 'grey'], image: 'images/catalog/midi/gray/front.webp', label: 'серый' },
   ] },
   { id: 'street', aliases: ['стрит', 'street'], title: 'Станция Стрит', line: 'Портативная умная колонка для музыки дома и на улице.', colors: [
     { key: 'green', aliases: ['зелен', 'зелён', 'олив'], image: 'images/catalog/street/green/01.webp', label: 'зелёный' },
@@ -1993,10 +1993,6 @@ app.use('/icons', (req, res, next) => {
 // Remote image sources are verified product photos; short-lived in-memory caching
 // avoids refetches for each shopper while keeping catalog URLs stable.
 const CATALOG_PHOTO_SOURCES = {
-  '/images/catalog/mini-3/violet/02.jpg': [
-    'https://texnohome.az/image/cache/catalog/20.05.2025/4khju-g3jpg-ezgifcom-webp-to-jpg-converter-1500x1500.jpg',
-    'https://techmart.ru/image/cache/catalog/Yandex%20station/mini%203/purple/purple-840x840.jpg',
-  ],
   '/images/catalog/street/black/02.png': [
     'https://alice.yandex.ru/support/docs-assets/alice/rev/r19361476/ru/_assets/device-card/station/station-street.png',
     'https://syomastore.ru/wa-data/public/shop/products/85/37/3785/images/22657/22657.970.jpg',
@@ -2032,7 +2028,7 @@ async function loadCatalogPhoto(filePath) {
   try { return await pending; }
   finally { catalogPhotoLoads.delete(filePath); }
 }
-app.get(['/images/catalog/mini-3/violet/02.jpg', '/images/catalog/street/black/02.png'], async (req, res, next) => {
+app.get('/images/catalog/street/black/02.png', async (req, res, next) => {
   if (!(isCatalogHost(req) || isLocalHost(req))) return next();
   const photo = await loadCatalogPhoto(req.path);
   if (!photo) {
@@ -2054,10 +2050,10 @@ if (process.env.RAILWAY_ENVIRONMENT_ID === '2442c956-dbf2-4a43-b30c-9c3939e374d6
     }
   }, 1000).unref();
 }
-// Old Mini 3 image URL was a broken third-party redirect; replace it with the new local route.
-app.get('/images/catalog/mini-3/violet/01.png', (req, res, next) => {
+// Keep existing Mini 3 image links working without fetching remote images.
+app.get(['/images/catalog/mini-3/violet/01.png', '/images/catalog/mini-3/violet/02.jpg'], (req, res, next) => {
   if (!(isCatalogHost(req) || isLocalHost(req))) return next();
-  return res.redirect(302, '/images/catalog/mini-3/violet/02.jpg');
+  return res.redirect(302, '/images/catalog/mini-3/violet/transparent.webp');
 });
 
 app.use('/images/catalog', (req, res, next) => {

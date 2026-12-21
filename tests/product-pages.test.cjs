@@ -68,11 +68,24 @@ async function main() {
     for (const locale of ['ru', 'en']) {
       const { text } = await request(`/${locale}`);
       assert.match(text, /id="model-price">220 €<\/[^>]+>/);
-      assert.match(text, /src="\/images\/catalog\/midi\/gray\/01\.png"/);
+      assert.match(text, /src="\/images\/catalog\/midi\/gray\/front\.webp"/);
       assert.ok(text.includes(`href="/${locale}#model=midi&color=gray"`));
       assert.doesNotMatch(text, /__QUICK_MIDI_IMAGE__/);
     }
-    assert.strictEqual((await request('/images/catalog/midi/gray/01.png')).res.headers.get('content-type'), 'image/png');
+    for (const angle of ['front', 'back', 'top']) {
+      const photo = await request(`/images/catalog/midi/gray/${angle}.webp`);
+      assert.strictEqual(photo.res.status, 200);
+      assert.strictEqual(photo.res.headers.get('content-type'), 'image/webp');
+    }
+
+    const violetPhoto = await request('/images/catalog/mini-3/violet/transparent.webp');
+    assert.strictEqual(violetPhoto.res.status, 200);
+    assert.strictEqual(violetPhoto.res.headers.get('content-type'), 'image/webp');
+    for (const previous of ['01.png', '02.jpg']) {
+      const oldPhoto = await request(`/images/catalog/mini-3/violet/${previous}`);
+      assert.strictEqual(oldPhoto.res.status, 302);
+      assert.strictEqual(oldPhoto.res.headers.get('location'), '/images/catalog/mini-3/violet/transparent.webp');
+    }
 
     write('products.json', []);
     const empty = await request('/');
