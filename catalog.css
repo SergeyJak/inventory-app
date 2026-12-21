@@ -466,7 +466,9 @@ html:has(#customer-reviews:target) {
    rather than displaying a bright rectangular tile around the speaker. */
 .hero-photo img[src*="/midi/gray/back.webp"],
 .hero-photo img[src*="/midi/gray/top.webp"],
-.hero-photo img[src*="/street/black/02.png"] {
+.hero-photo img[src*="/gallery-"]:not([src*="/street/violet/gallery-front.webp"]):not([src*="/mini-pro/green/gallery-front.webp"]),
+.quick-product[src*="/gallery-"]:not([src*="/street/violet/gallery-front.webp"]):not([src*="/mini-pro/green/gallery-front.webp"]),
+.thumb img[src*="/gallery-"]:not([src*="/street/violet/gallery-front.webp"]):not([src*="/mini-pro/green/gallery-front.webp"]) {
   mix-blend-mode: multiply;
   filter: none;
 }

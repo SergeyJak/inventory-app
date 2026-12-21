@@ -79,7 +79,7 @@ const PHOTO_MODELS = [
     glow: 'rgba(120, 160, 150, .18)',
     wash: '#f3f6f4',
     photos: [
-      { colorKey: 'gray', photos: ['/images/catalog/mini-3/gray/01.webp'], aliases: ['сер', 'сереб'], transparent: true },
+      { colorKey: 'gray', photos: ['/images/catalog/mini-3/gray/gallery-front.webp', '/images/catalog/mini-3/gray/gallery-back.webp', '/images/catalog/mini-3/gray/gallery-detail.webp'], aliases: ['сер', 'сереб'], transparent: true },
       { colorKey: 'black', photos: ['/images/catalog/1000139772-1.png'], aliases: ['черн', 'чёрн', 'black'], transparent: true },
       { colorKey: 'violet', photos: ['/images/catalog/mini-3/violet/transparent.webp'], aliases: ['фиолет', 'лилов', 'purple', 'lilac'], transparent: true },
     ],
@@ -90,8 +90,8 @@ const PHOTO_MODELS = [
     glow: 'rgba(84, 139, 255, .16)',
     wash: '#f1f4f8',
     photos: [
-      { colorKey: 'green', photos: ['/images/catalog/mini-pro/green/01.webp'], aliases: ['зелен', 'зелён'], transparent: true },
-      { colorKey: 'blue', photos: ['/images/catalog/mini-pro/blue/01.webp'], aliases: ['голуб', 'син'], transparent: true },
+      { colorKey: 'green', photos: ['/images/catalog/mini-pro/green/gallery-front.webp', '/images/catalog/mini-pro/green/gallery-back.webp', '/images/catalog/mini-pro/green/gallery-detail.webp'], aliases: ['зелен', 'зелён'], transparent: true },
+      { colorKey: 'blue', photos: ['/images/catalog/mini-pro/blue/gallery-front.webp', '/images/catalog/mini-pro/blue/gallery-back.webp', '/images/catalog/mini-pro/blue/gallery-detail.webp'], aliases: ['голуб', 'син'], transparent: true },
       { colorKey: 'gray', photos: ['/images/catalog/mini-pro/gray/01.webp'], aliases: ['сер', 'сереб'], transparent: true },
       { colorKey: 'graphite', photos: ['/images/catalog/mini-pro/graphite/01.png'], aliases: ['черн', 'чёрн', 'графит'], transparent: true },
     ],
@@ -113,9 +113,9 @@ const PHOTO_MODELS = [
     wash: '#f4f1e8',
     photos: [
       { colorKey: 'gray', photos: ['/images/catalog/street/gray/01.webp'], aliases: ['сер', 'сереб'] },
-      { colorKey: 'violet', photos: ['/images/catalog/street/violet/01.webp'], aliases: ['фиолет'] },
+      { colorKey: 'violet', photos: ['/images/catalog/street/violet/gallery-front.webp', '/images/catalog/street/violet/gallery-back.webp', '/images/catalog/street/violet/gallery-detail.webp'], aliases: ['фиолет'] },
       { colorKey: 'green', photos: ['/images/catalog/street/green/01.webp', '/images/catalog/street/green/02.webp', '/images/catalog/street/green/03.webp'], aliases: ['зелен', 'зелён', 'олив'], transparent: true },
-      { colorKey: 'black', photos: ['/images/catalog/street/black/02.png'], aliases: ['черн', 'чёрн', 'графит'] },
+      { colorKey: 'black', photos: ['/images/catalog/street/black/gallery-front.webp', '/images/catalog/street/black/gallery-back.webp', '/images/catalog/street/black/gallery-detail.webp'], aliases: ['черн', 'чёрн', 'графит'] },
     ],
   },
 ];

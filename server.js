@@ -1107,13 +1107,13 @@ const CATALOG_INITIAL_PRODUCTS = [
     { key: 'black', aliases: ['черн', 'чёрн', 'графит'], image: 'images/catalog/light-2/black/01.webp', label: 'чёрный' },
   ] },
   { id: 'mini3', aliases: ['мини 3', 'mini 3', 'mini3'], title: 'Станция Мини 3', line: 'Компактная колонка с более уверенным звуком для кухни, спальни или гостиной.', colors: [
-    { key: 'gray', aliases: ['сер', 'сереб'], image: 'images/catalog/mini-3/gray/01.webp', label: 'серый' },
+    { key: 'gray', aliases: ['сер', 'сереб'], image: 'images/catalog/mini-3/gray/gallery-front.webp', label: 'серый' },
     { key: 'black', aliases: ['черн', 'чёрн', 'black'], image: 'images/catalog/1000139772-1.png', label: 'чёрный' },
     { key: 'violet', aliases: ['фиолет', 'лилов', 'purple', 'lilac'], image: 'images/catalog/mini-3/violet/transparent.webp', label: 'фиолетовый' },
   ] },
   { id: 'miniPro', aliases: ['мини 3 про', 'мини про', 'mini 3 pro', 'mini3 pro', 'mini pro', 'minipro'], title: 'Станция Мини 3 Про', line: 'Колонка для умного дома с насыщенным звуком и управлением совместимыми устройствами.', colors: [
-    { key: 'green', aliases: ['зелен', 'зелён'], image: 'images/catalog/mini-pro/green/01.webp', label: 'зелёный' },
-    { key: 'blue', aliases: ['голуб', 'син'], image: 'images/catalog/mini-pro/blue/01.webp', label: 'голубой' },
+    { key: 'green', aliases: ['зелен', 'зелён'], image: 'images/catalog/mini-pro/green/gallery-front.webp', label: 'зелёный' },
+    { key: 'blue', aliases: ['голуб', 'син'], image: 'images/catalog/mini-pro/blue/gallery-front.webp', label: 'голубой' },
     { key: 'gray', aliases: ['сер', 'сереб'], image: 'images/catalog/mini-pro/gray/01.webp', label: 'серый' },
     { key: 'graphite', aliases: ['черн', 'чёрн', 'графит'], image: 'images/catalog/mini-pro/graphite/01.png', label: 'графит' },
   ] },
@@ -1124,7 +1124,7 @@ const CATALOG_INITIAL_PRODUCTS = [
   { id: 'street', aliases: ['стрит', 'street'], title: 'Станция Стрит', line: 'Портативная умная колонка для музыки дома и на улице.', colors: [
     { key: 'green', aliases: ['зелен', 'зелён', 'олив'], image: 'images/catalog/street/green/01.webp', label: 'зелёный' },
     { key: 'gray', aliases: ['сер', 'сереб'], image: 'images/catalog/street/gray/01.webp', label: 'серый' },
-    { key: 'violet', aliases: ['фиолет'], image: 'images/catalog/street/violet/01.webp', label: 'фиолетовый' },
+    { key: 'violet', aliases: ['фиолет'], image: 'images/catalog/street/violet/gallery-front.webp', label: 'фиолетовый' },
     { key: 'black', aliases: ['черн', 'чёрн', 'графит'], image: 'images/catalog/street/black/01.webp', label: 'чёрный' },
   ] },
 ];
@@ -1989,67 +1989,11 @@ app.use('/icons', (req, res, next) => {
   return next();
 });
 
-// Serve correct product photos through HeySmart, without third-party image redirects.
-// Remote image sources are verified product photos; short-lived in-memory caching
-// avoids refetches for each shopper while keeping catalog URLs stable.
-const CATALOG_PHOTO_SOURCES = {
-  '/images/catalog/street/black/02.png': [
-    'https://alice.yandex.ru/support/docs-assets/alice/rev/r19361476/ru/_assets/device-card/station/station-street.png',
-    'https://syomastore.ru/wa-data/public/shop/products/85/37/3785/images/22657/22657.970.jpg',
-  ],
-};
-const catalogPhotoCache = new Map();
-const catalogPhotoLoads = new Map();
-async function loadCatalogPhoto(filePath) {
-  const cached = catalogPhotoCache.get(filePath);
-  if (cached) return cached;
-  if (catalogPhotoLoads.has(filePath)) return catalogPhotoLoads.get(filePath);
-  const pending = (async () => {
-    for (const url of CATALOG_PHOTO_SOURCES[filePath] || []) {
-      try {
-        const response = await fetch(url, {
-          headers: { Accept: 'image/*' },
-          signal: AbortSignal.timeout(6000),
-        });
-        const contentType = (response.headers.get('content-type') || '').split(';')[0];
-        if (!response.ok || !/^image\/(png|jpeg|webp)$/i.test(contentType)) continue;
-        const data = Buffer.from(await response.arrayBuffer());
-        if (data.length < 1024 || data.length > 5 * 1024 * 1024) continue;
-        const photo = { data, type: contentType };
-        catalogPhotoCache.set(filePath, photo);
-        return photo;
-      } catch (error) {
-        console.warn('[catalog-photo] source unavailable:', error.message);
-      }
-    }
-    return null;
-  })();
-  catalogPhotoLoads.set(filePath, pending);
-  try { return await pending; }
-  finally { catalogPhotoLoads.delete(filePath); }
-}
-app.get('/images/catalog/street/black/02.png', async (req, res, next) => {
+// Preserve the previously published black Street image URL.
+app.get('/images/catalog/street/black/02.png', (req, res, next) => {
   if (!(isCatalogHost(req) || isLocalHost(req))) return next();
-  const photo = await loadCatalogPhoto(req.path);
-  if (!photo) {
-    console.error('[catalog-photo] no usable image for', req.path);
-    return res.status(502).end();
-  }
-  res.set('Cache-Control', 'public, max-age=86400');
-  return res.type(photo.type).send(photo.data);
+  return res.redirect(302, '/images/catalog/street/black/gallery-front.webp');
 });
-// Preload and verify the actual image bytes on production; product pages
-// can serve the cache immediately, and deploy logs reveal any broken source.
-if (process.env.RAILWAY_ENVIRONMENT_ID === '2442c956-dbf2-4a43-b30c-9c3939e374d6') {
-  setTimeout(() => {
-    for (const filePath of Object.keys(CATALOG_PHOTO_SOURCES)) {
-      loadCatalogPhoto(filePath).then(photo => {
-        if (photo) console.log('[catalog-photo] READY', filePath, photo.data.length);
-        else console.error('[catalog-photo] FAILED to preload', filePath);
-      }).catch(error => console.error('[catalog-photo] preload error:', error.message));
-    }
-  }, 1000).unref();
-}
 // Keep existing Mini 3 image links working without fetching remote images.
 app.get(['/images/catalog/mini-3/violet/01.png', '/images/catalog/mini-3/violet/02.jpg'], (req, res, next) => {
   if (!(isCatalogHost(req) || isLocalHost(req))) return next();

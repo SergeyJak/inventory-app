@@ -87,6 +87,18 @@ async function main() {
       assert.strictEqual(oldPhoto.res.headers.get('location'), '/images/catalog/mini-3/violet/transparent.webp');
     }
 
+    for (const variant of ['mini-3/gray', 'mini-pro/green', 'mini-pro/blue', 'street/black', 'street/violet']) {
+      for (const angle of ['front', 'back', 'detail']) {
+        const name = `/images/catalog/${variant}/gallery-${angle}.webp`;
+        const { res } = await request(name);
+        assert.strictEqual(res.status, 200, name);
+        assert.strictEqual(res.headers.get('content-type'), 'image/webp', name);
+      }
+    }
+    const oldStreet = await request('/images/catalog/street/black/02.png');
+    assert.strictEqual(oldStreet.res.status, 302);
+    assert.strictEqual(oldStreet.res.headers.get('location'), '/images/catalog/street/black/gallery-front.webp');
+
     write('products.json', []);
     const empty = await request('/');
     write('products.json', products);

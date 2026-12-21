@@ -265,6 +265,32 @@ test.describe('HeySmart storefront safety net', () => {
     await expect(page.locator('#model-price')).toHaveText('225 €');
   });
 
+  test('in-stock speaker variants have three working catalog angles', async ({ page }) => {
+    const variants = [
+      ['mini3', 'gray', 'Мини 3', 'Серый', 'mini-3'],
+      ['miniPro', 'blue', 'Мини Про', 'Голубой', 'mini-pro'],
+      ['miniPro', 'green', 'Мини Про', 'Зелёный', 'mini-pro'],
+      ['street', 'black', 'Street', 'Чёрный', 'street'],
+      ['street', 'violet', 'Street', 'Фиолетовый', 'street'],
+    ];
+    await page.route('**/api/public/products', route => route.fulfill({ json: { products:
+      variants.map(([model, color, productType, label]) => ({
+        id: model + '-' + color, productType, color: label, sellPrice: 180, inStock: true,
+      })),
+    } }));
+    for (const [model, color, , , folder] of variants) {
+      await page.goto(`/ru#model=${model}&color=${color}`);
+      const img = page.locator('#hero-image');
+      const next = page.locator('#angle-next');
+      await expect(next).toBeVisible();
+      for (const [index, angle] of ['front', 'back', 'detail', 'front'].entries()) {
+        if (index) await next.click();
+        await expect(img).toHaveAttribute('src', `/images/catalog/${folder}/${color}/gallery-${angle}.webp`);
+        await expect.poll(() => img.evaluate(node => node.complete ? node.naturalWidth : 0)).toBeGreaterThanOrEqual(500);
+      }
+    }
+  });
+
   test('Mini 3 violet is selectable alongside gray when both variants are stocked', async ({ page }) => {
     await page.route('**/api/public/products', route => route.fulfill({ json: { products: [
       { id: 'mini3-gray', productType: 'Мини 3', color: 'Серый', sellPrice: 150, inStock: true },

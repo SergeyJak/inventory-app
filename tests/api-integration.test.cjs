@@ -207,13 +207,13 @@ async function run() {
   response = await request('/ru/yandex-station-street?color=black');
   assert.equal(response.status, 200, 'black Street product page should render');
   const streetHtml = await response.text();
-  assert.ok(streetHtml.includes('id="hero-image" src="/images/catalog/street/black/02.png"'));
+  assert.ok(streetHtml.includes('id="hero-image" src="/images/catalog/street/black/gallery-front.webp"'));
   assert.match(streetHtml, /id="model-price">180 €/);
 
   response = await request('/ru/yandex-station-mini-3-pro?color=blue');
   assert.equal(response.status, 200, 'blue Mini Pro product page should render');
   const blueMiniProHtml = await response.text();
-  assert.ok(blueMiniProHtml.includes('id="hero-image" src="/images/catalog/mini-pro/blue/01.webp"'));
+  assert.ok(blueMiniProHtml.includes('id="hero-image" src="/images/catalog/mini-pro/blue/gallery-front.webp"'));
   assert.match(blueMiniProHtml, /id="model-price">180 €/);
   assert.ok(blueMiniProHtml.toLowerCase().includes('голубой'));
 
