@@ -1000,7 +1000,10 @@ function syncQuickChooseCards() {
       const first = catalogModelPhotos(model, available)[0];
       const link = card.querySelector('h3 a');
       const image = card.querySelector('.quick-product');
-      if (first && link) link.hash = `model=midi&color=${encodeURIComponent(first.colorKey)}`;
+      if (first && link) {
+        const catalogPath = link.getAttribute('href').split('#', 1)[0];
+        link.setAttribute('href', `${catalogPath}#model=midi&color=${encodeURIComponent(first.colorKey)}`);
+      }
       if (first && image) image.setAttribute('src', photoAt(first));
     }
     const prices = available.map(product => Number(product.sellPrice)).filter(price => Number.isFinite(price) && price > 0);
