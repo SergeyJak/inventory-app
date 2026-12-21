@@ -67,7 +67,7 @@ jobs:
         run: node tests/knowledge-base.test.cjs
 
       - name: Product page tests
-        run: node tests/product-pages.test.cjs
+        run: node tests/catalog-midi.test.cjs && node tests/product-pages.test.cjs
 
       - name: Mini 3 comparison tests
         run: node tests/mini3-comparison.test.cjs

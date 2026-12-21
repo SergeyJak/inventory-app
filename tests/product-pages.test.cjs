@@ -60,9 +60,19 @@ async function main() {
       const strip = text.match(/<div class="purchase-strip" id="catalog-purchase-strip">([\s\S]*?)<\/div>/)?.[1];
       assert.ok(strip, 'homepage renders the purchase information without JavaScript');
       assert.match(strip, copy);
-      assert.match(strip, /id="catalog-purchase-price">100 €<\/span>/,
-        'only stocked, priced speaker variants displayed in the catalog count');
+      assert.match(strip, /id="catalog-purchase-price">22 €<\/span>/,
+        'stocked colors without photos are shown and count; subscriptions do not');
     }
+
+    write('products.json', [{ id: 'midi-gray', productType: 'Миди', color: 'Серый', sellPrice: 220, lots: [{ qty: 1 }] }]);
+    for (const locale of ['ru', 'en']) {
+      const { text } = await request(`/${locale}`);
+      assert.match(text, /id="model-price">220 €<\/[^>]+>/);
+      assert.match(text, /src="\/images\/catalog\/midi\/gray\/01\.png"/);
+      assert.ok(text.includes(`href="/${locale}#model=midi&color=gray"`));
+      assert.doesNotMatch(text, /__QUICK_MIDI_IMAGE__/);
+    }
+    assert.strictEqual((await request('/images/catalog/midi/gray/01.png')).res.headers.get('content-type'), 'image/png');
 
     write('products.json', []);
     const empty = await request('/');
@@ -304,7 +314,7 @@ function testClientSelection(script) {
     const content = {}, modelDetails = {}, modelExtras = {}, modelSwitcher = {}, colorGallery = {};
     const showroom = { scrollIntoView(options) { if (options.behavior === 'smooth') scrolls++; } };
     function render() {} function setState() {} function dict() {}
-    ${['normalize', 'matchesModel', 'matchesPhoto', 'buildModels', 'currentSelection', 'applyUrlSelection', 'showCatalog', 'catalogLocaleHref', 'pickModel'].map(source).join('\n')}`, context);
+    ${['normalize', 'matchesModel', 'matchesPhoto', 'catalogModelPhotos', 'buildModels', 'currentSelection', 'applyUrlSelection', 'showCatalog', 'catalogLocaleHref', 'pickModel'].map(source).join('\n')}`, context);
   const run = code => vm.runInContext(code, context);
   context.inventory = productPages.MODELS.map(model => ({ id: model.id, productType: model.aliases[0], color: Object.keys(model.images)[0], sellPrice: 123, inStock: true }));
   for (const model of productPages.MODELS) {

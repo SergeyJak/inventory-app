@@ -48,6 +48,7 @@ function renderCatalogHtml(locale) {
   return fs.readFileSync(file, 'utf8')
     .replace(/__QUICK_\w+_OFFER__/g, '')
     .replace(/__PRODUCT_MIDI_URL__/g, `/${locale}#model=midi&color=black`)
+    .replace(/__QUICK_MIDI_IMAGE__/g, '/images/catalog/midi/black/01.png')
     .replace('__CATALOG_PAGE_LOCALE__', JSON.stringify(locale))
     .replace('__CATALOG_INITIAL_DATA__', 'null');
 }

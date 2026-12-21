@@ -103,6 +103,7 @@ const PHOTO_MODELS = [
     wash: '#f3f4f7',
     photos: [
       { colorKey: 'black', photos: ['/images/catalog/midi/black/01.png'], aliases: ['черн', 'чёрн', 'графит', 'black', 'graphite'] },
+      { colorKey: 'gray', photos: ['/images/catalog/midi/gray/01.png'], aliases: ['сер', 'сереб', 'grey'] },
     ],
   },
   {
@@ -301,6 +302,7 @@ function modelText(model, key) {
 }
 
 function colorName(photo) {
+  if (photo?.stockColorLabel) return photo.stockColorLabel;
   const key = photo?.colorKey || 'gray';
   const translated = dict(`colors.${key}`);
   if (typeof translated === 'string' && translated.trim() && translated !== 'undefined') return translated;
@@ -838,6 +840,30 @@ function showAssistantResult(scenarioId) {
   `;
 }
 
+function catalogModelPhotos(model, products) {
+  const available = products.filter(product => product.inStock);
+  const known = model.photos.map(photo => {
+    const matches = available.filter(product => matchesPhoto(product, photo));
+    if (!matches.length) return null;
+    const minPrice = Math.min(...matches.map(product => Number(product.sellPrice)).filter(price => Number.isFinite(price) && price > 0));
+    return { ...photo, price: Number.isFinite(minPrice) ? minPrice : 0, product: matches[0] };
+  }).filter(Boolean);
+  const unpictured = new Map();
+  for (const product of available) {
+    if (model.photos.some(photo => matchesPhoto(product, photo))) continue;
+    const label = String(product.color || '').trim();
+    const key = normalize(label).replace(/ +/g, '-');
+    const price = Number(product.sellPrice);
+    if (!key || !Number.isFinite(price) || price <= 0) continue;
+    const colorKey = 'stock-' + key;
+    if (!unpictured.has(colorKey) || price < unpictured.get(colorKey).price) {
+      unpictured.set(colorKey, { colorKey, stockColorLabel: label,
+        photos: ['/images/catalog/photo-unavailable.svg'], price, product });
+    }
+  }
+  return [...known, ...unpictured.values()];
+}
+
 function buildModels(publicProducts) {
   return PHOTO_MODELS.map(model => {
     const products = publicProducts.filter(product => matchesModel(product, model));
@@ -847,18 +873,7 @@ function buildModels(publicProducts) {
     }
     if (!products.length) return null;
 
-    const photos = model.photos
-      .map(photo => {
-        const matchingProducts = products.filter(product => matchesPhoto(product, photo));
-        if (!matchingProducts.length) return null;
-        const minPrice = Math.min(...matchingProducts.map(product => Number(product.sellPrice) || 0).filter(Boolean));
-        return {
-          ...photo,
-          price: minPrice || Number(matchingProducts[0].sellPrice) || 0,
-          product: matchingProducts[0],
-        };
-      })
-      .filter(Boolean);
+    const photos = catalogModelPhotos(model, products);
 
     if (!photos.length) return null;
 
@@ -960,7 +975,7 @@ let purchaseStripPrice = Infinity;
 function syncPurchaseStrip(products) {
   purchaseStripPrice = Math.min(...(products || [])
     .filter(product => product.inStock && PHOTO_MODELS.some(model =>
-      matchesModel(product, model) && model.photos.some(photo => matchesPhoto(product, photo))))
+      matchesModel(product, model) && catalogModelPhotos(model, [product]).length))
     .map(product => Number(product.sellPrice))
     .filter(value => Number.isFinite(value) && value > 0));
   renderPurchaseStrip();
@@ -981,6 +996,16 @@ function syncQuickChooseCards() {
     card.setAttribute('aria-pressed', String(isActive));
     const model = PHOTO_MODELS.find(item => item.id === card.dataset.quickModel);
     const available = (quickProducts || []).filter(product => product.inStock && matchesModel(product, model));
+    if (model.id === 'midi') {
+      const first = catalogModelPhotos(model, available)[0];
+      const link = card.querySelector('h3 a');
+      const image = card.querySelector('.quick-product');
+      if (first && link) {
+        const catalogPath = link.getAttribute('href').split('#', 1)[0];
+        link.setAttribute('href', `${catalogPath}#model=midi&color=${encodeURIComponent(first.colorKey)}`);
+      }
+      if (first && image) image.setAttribute('src', photoAt(first));
+    }
     const prices = available.map(product => Number(product.sellPrice)).filter(price => Number.isFinite(price) && price > 0);
     const varied = new Set(prices).size > 1 || prices.length < available.length;
     const prefix = currentLang === 'en' ? 'From ' : currentLang === 'lv' ? 'No ' : 'от ';
@@ -1030,7 +1055,7 @@ function render() {
   colorGallery.innerHTML = model.photos.map((photoItem, index) => `
     <button class="thumb ${index === activeColor ? 'active' : ''}" data-color="${index}" type="button" aria-pressed="${index === activeColor}">
       <img src="${photoAt(photoItem, 0)}" alt="" width="76" height="86" loading="lazy" decoding="async" />
-      <span><strong>${colorName(photoItem)}</strong><span>${model.unavailable ? unavailableText() : dict('common.inStock')}</span></span>
+      <span><strong>${escapeHtml(colorName(photoItem))}</strong><span>${model.unavailable ? unavailableText() : dict('common.inStock')}</span></span>
     </button>
   `).join('');
 
