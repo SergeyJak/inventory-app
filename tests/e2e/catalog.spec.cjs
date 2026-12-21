@@ -251,7 +251,13 @@ test.describe('HeySmart storefront safety net', () => {
     await card.click();
     await expect(page.locator('#model-title')).toContainText('Миди');
     await expect(page.locator('#model-price')).toHaveText('220 €');
-    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/midi/gray/01.png');
+    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/midi/gray/front.webp');
+    for (const angle of ['back', 'top', 'front']) {
+      await page.locator('#angle-next').click();
+      const image = page.locator('#hero-image');
+      await expect(image).toHaveAttribute('src', `/images/catalog/midi/gray/${angle}.webp`);
+      await expect.poll(() => image.evaluate(node => node.naturalWidth)).toBeGreaterThanOrEqual(500);
+    }
     const alternate = page.locator('#color-gallery .thumb').filter({ hasText: 'Оранжевый' });
     await expect(alternate).toContainText(/В наличии/i);
     await alternate.click();
@@ -271,7 +277,7 @@ test.describe('HeySmart storefront safety net', () => {
     await expect(thumbs.nth(1)).toContainText('Фиолетовый');
     await thumbs.nth(1).click();
     await expect(thumbs.nth(1)).toHaveClass(/active/);
-    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/mini-3/violet/02.jpg');
+    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/mini-3/violet/transparent.webp');
     await expect(page.locator('#model-price')).toHaveText('140 €');
   });
 
@@ -289,7 +295,7 @@ test.describe('HeySmart storefront safety net', () => {
     });
     await expect(page.locator('#color-gallery .thumb')).toHaveCount(2);
     await expect(page.locator('#color-gallery .thumb.active')).toContainText('Фиолетовый');
-    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/mini-3/violet/02.jpg');
+    await expect(page.locator('#hero-image')).toHaveAttribute('src', '/images/catalog/mini-3/violet/transparent.webp');
     await expect(page.locator('#model-price')).toHaveText('140 €');
   });
 

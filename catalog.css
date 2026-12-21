@@ -464,7 +464,8 @@ html:has(#customer-reviews:target) {
 
 /* Product-source photos have a white studio backdrop: blend it into the page
    rather than displaying a bright rectangular tile around the speaker. */
-.hero-photo img[src*="/mini-3/violet/02.jpg"],
+.hero-photo img[src*="/midi/gray/back.webp"],
+.hero-photo img[src*="/midi/gray/top.webp"],
 .hero-photo img[src*="/street/black/02.png"] {
   mix-blend-mode: multiply;
   filter: none;

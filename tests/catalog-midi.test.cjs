@@ -23,7 +23,7 @@ vm.runInContext(definitions(client, 'PHOTO_MODELS') + '\n' +
 const run = code => vm.runInContext(code, browser);
 assert.equal(run('buildModels([gray])[0]?.photos[0].colorKey'), 'gray', 'gray-only stock shows the Midi model');
 assert.equal(run('buildModels([gray])[0].photos[0].price'), 220);
-assert.match(run('buildModels([gray])[0].photos[0].photos[0]'), /midi\/gray\/01\.png$/);
+assert.match(run('buildModels([gray])[0].photos[0].photos[0]'), /midi\/gray\/front\.webp$/);
 assert.equal(run('buildModels(products)[0].photos.map(p => p.colorKey).join(",")'), 'black,gray,stock-оранжевыи');
 assert.equal(run('colorName(buildModels(products)[0].photos[2])'), 'Оранжевый');
 assert.match(run('buildModels(products)[0].photos[2].photos[0]'), /photo-unavailable\.svg$/);
@@ -34,7 +34,7 @@ vm.runInContext(definitions(server, 'CATALOG_INITIAL_PRODUCTS') + '\n' +
 assert.equal(vm.runInContext('firstCatalogProduct([gray])?.color.key', ssr), 'gray');
 assert.equal(vm.runInContext('firstCatalogProduct([products[1]])?.color.label', ssr), 'Оранжевый');
 assert.match(vm.runInContext('firstCatalogProduct([products[1]])?.color.image', ssr), /photo-unavailable\.svg$/);
-for (const asset of ['images/catalog/midi/gray/01.png', 'images/catalog/photo-unavailable.svg']) {
+for (const asset of [...['front', 'back', 'top'].map(angle => `images/catalog/midi/gray/${angle}.webp`), 'images/catalog/photo-unavailable.svg']) {
   assert.ok(fs.statSync(path.join(__dirname, '..', asset)).size > 100, asset);
 }
 console.log('Midi inventory, gray photo and photo-less color regression passed');
