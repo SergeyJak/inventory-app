@@ -236,7 +236,7 @@ function rateKey(req) {
     .trim();
 }
 
-function mailLoginAllowed(req) {
+function mailLoginRetryAfter(req) {
   const key = rateKey(req);
   const now = Date.now();
 
@@ -246,12 +246,12 @@ function mailLoginAllowed(req) {
 
   if (recent.length >= 8) {
     loginAttempts.set(key, recent);
-    return false;
+    return Math.max(1, Math.ceil((recent[0] + 10 * 60 * 1000 - now) / 1000));
   }
 
   recent.push(now);
   loginAttempts.set(key, recent);
-  return true;
+  return 0;
 }
 
 function imapDiagnosticsEnabled(env = process.env) {
@@ -1986,10 +1986,10 @@ function createMailService({
     '/api/mail/login',
     async (req, res) => {
       try {
-        if (
-          !mailLoginAllowed(req)
-        ) {
+        const retryAfter = mailLoginRetryAfter(req);
+        if (retryAfter > 0) {
           return res
+            .set('Retry-After', String(retryAfter))
             .status(429)
             .json({
               error:
