@@ -36,6 +36,8 @@ const MAIL_I18N = {
     newMessage: 'Пришло новое письмо',
     connectionError: 'Ошибка соединения',
     invalidLogin: 'Неверный email или пароль.',
+    rateLimited: 'Слишком много попыток входа. Попробуйте позже.',
+    rateLimitedWait: minutes => `Слишком много попыток входа. Повторите через ${minutes} мин.`,
     loginSuccess: 'Успешный вход',
     loggedOut: 'Вы вышли',
     back: 'Назад к письмам',
@@ -74,6 +76,8 @@ const MAIL_I18N = {
     newMessage: 'Saņemta jauna vēstule',
     connectionError: 'Savienojuma kļūda',
     invalidLogin: 'Nepareizs email vai parole.',
+    rateLimited: 'Pārāk daudz pieteikšanās mēģinājumu. Mēģiniet vēlāk.',
+    rateLimitedWait: minutes => `Pārāk daudz pieteikšanās mēģinājumu. Mēģiniet pēc ${minutes} min.`,
     loginSuccess: 'Pieteikšanās veiksmīga',
     loggedOut: 'Jūs izgājāt',
     back: 'Atpakaļ uz vēstulēm',
@@ -112,6 +116,8 @@ const MAIL_I18N = {
     newMessage: 'New email received',
     connectionError: 'Connection error',
     invalidLogin: 'Incorrect email or password.',
+    rateLimited: 'Too many sign-in attempts. Try again later.',
+    rateLimitedWait: minutes => `Too many sign-in attempts. Try again in ${minutes} min.`,
     loginSuccess: 'Signed in',
     loggedOut: 'You are logged out',
     back: 'Back to emails',
@@ -250,7 +256,13 @@ async function api(path, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  if (!res.ok) {
+    const error = new Error(data.error || ('HTTP ' + res.status));
+    error.status = res.status;
+    const retryAfter = res.headers.get('Retry-After');
+    error.retryAfter = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : null;
+    throw error;
+  }
   return data;
 }
 
@@ -425,7 +437,13 @@ loginForm.addEventListener('submit', async event => {
     showInbox(data.account.email);
     await loadMessages({ statusText: t('loading') });
   } catch (e) {
-    showLoginError(e.message === 'Invalid credentials' ? t('invalidLogin') : t('connectionError'));
+    if (e.status === 429) {
+      showLoginError(Number.isFinite(e.retryAfter) && e.retryAfter > 0
+        ? t('rateLimitedWait', Math.ceil(e.retryAfter / 60))
+        : t('rateLimited'));
+    } else {
+      showLoginError(e.status === 401 || e.message === 'Invalid credentials' ? t('invalidLogin') : t('connectionError'));
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = t('login');
