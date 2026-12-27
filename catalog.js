@@ -983,8 +983,10 @@ function syncPurchaseStrip(products) {
 
 function renderPurchaseStrip() {
   const strip = document.getElementById('catalog-purchase-strip');
-  if (!strip || window.catalogInitialData?.route) return;
-  const verified = Number.isFinite(purchaseStripPrice);
+  if (!strip) return;
+  const verified = !window.catalogInitialData?.route && Number.isFinite(purchaseStripPrice);
+  const prefix = document.getElementById('catalog-purchase-prefix') || strip.querySelector('[data-i18n="purchaseStrip.from"]');
+  if (prefix) prefix.textContent = verified ? (dict('purchaseStrip.from') || '') : '';
   document.getElementById('catalog-purchase-price').textContent = verified ? money(purchaseStripPrice) : '';
   strip.hidden = !verified;
 }

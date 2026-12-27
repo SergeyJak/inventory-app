@@ -13,6 +13,7 @@ const knowledgeBase = require('./knowledge-base');
 const productPages = require('./product-pages');
 const { registerReviews } = require('./reviews');
 const CATALOG_BROWSER_TEXT = require('./i18n');
+const { COPY: FINDER_TEXT } = require('./product-finder');
 
 const app      = express();
 app.set('trust proxy', 1);
@@ -1486,6 +1487,7 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
     })
     .replace('__CATALOG_PRODUCT_SEO_CONTENT__', productSeoContent(page))
     .replace('id="catalog-purchase-strip" hidden', `id="catalog-purchase-strip"${hasPurchasePrice ? '' : ' hidden'}`)
+    .replace('__CATALOG_PURCHASE_PREFIX__', hasPurchasePrice ? escapeHtml(CATALOG_BROWSER_TEXT[locale].purchaseStrip.from) : '')
     .replace('__CATALOG_PURCHASE_PRICE__', hasPurchasePrice ? `${purchasePrice.toLocaleString(locale === 'en' ? 'en-US' : 'ru')} €` : '')
     .replace('__CATALOG_INITIAL_COLOR_THUMBS__', renderStockedCatalogColors(initial, products, locale))
     .replace('__CATALOG_INITIAL_STOCK__', escapeHtml(page.stockText || ''))
@@ -1497,6 +1499,10 @@ function renderCatalogSsrLocale(template, page, initial, products = null) {
     .replace(/<([a-z][\w-]*)([^>]*\bdata-i18n="([^"]+)"[^>]*)>[^<]*<\/\1>/gi, (_, tag, attributes, path) => {
       const value = text(path);
       return value ? `<${tag}${attributes}>${escapeHtml(value)}</${tag}>` : _;
+    })
+    .replace(/<([a-z][\w-]*)([^>]*\bdata-finder-i18n="([^"]+)"[^>]*)>[^<]*<\/\1>/gi, (_, tag, attributes, path) => {
+      const value = path.split('.').reduce((entry, key) => entry?.[key], FINDER_TEXT[locale]);
+      return typeof value === 'string' ? `<${tag}${attributes}>${escapeHtml(value)}</${tag}>` : _;
     })
     .replace(/(<[^>]*\bdata-i18n-placeholder="([^"]+)"[^>]*\bplaceholder=")[^"]*(")/gi, (_, start, path, end) => {
       const value = text(path);

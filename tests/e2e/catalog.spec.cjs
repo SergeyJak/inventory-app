@@ -50,6 +50,35 @@ test.describe('HeySmart storefront safety net', () => {
     await expect(page.locator('#assistant-panel')).toHaveClass(/open/);
   });
 
+  test('starting price label clears on empty stock and returns when stock returns', async ({ page }) => {
+    const strip = page.locator('#catalog-purchase-strip');
+    const prefix = strip.locator('.purchase-strip__price span').first();
+    await expect(strip).toBeVisible();
+    await expect(prefix).toHaveText('Колонки с Алисой от');
+    await page.route('**/api/public/products', route => route.fulfill({ json: { products: [] } }));
+    await page.evaluate(() => refreshCatalog());
+    await expect(strip).toBeHidden();
+    await expect(prefix).toHaveText('');
+    await expect(page.locator('#catalog-purchase-price')).toHaveText('');
+    await page.unroute('**/api/public/products');
+    await page.evaluate(() => refreshCatalog());
+    await expect(strip).toBeVisible();
+    await expect(prefix).toHaveText('Колонки с Алисой от');
+  });
+
+  test('cached catalog markup still renders the starting price', async ({ page }) => {
+    await page.route('**/en', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace('id="catalog-purchase-prefix"', 'data-i18n="purchaseStrip.from"');
+      await route.fulfill({ response, body });
+    });
+    await page.goto('/en', { waitUntil: 'domcontentloaded' });
+    const strip = page.locator('#catalog-purchase-strip');
+    await expect(strip).toBeVisible();
+    await expect(strip.locator('.purchase-strip__price span').first()).toHaveText('Smart speakers with Alice from');
+    await expect(page.locator('#finder-submit')).toHaveText('Find my speaker');
+  });
+
   test('catalog still renders known speaker models', async ({ page }) => {
     const modelButtons = page.locator('#model-switcher .model-btn');
     await expect(modelButtons).toHaveCount(3);

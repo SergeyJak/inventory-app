@@ -106,7 +106,7 @@
       .sort((a, b) => rank(a.id) - rank(b.id) || purposes.indexOf(a.id) - purposes.indexOf(b.id));
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { modelId, summarizeStock, pickModels };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { modelId, summarizeStock, pickModels, COPY };
   if (typeof document === 'undefined') return;
   const section = document.getElementById('smart-finder');
   if (!section) return;

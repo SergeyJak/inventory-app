@@ -64,6 +64,21 @@ async function main() {
         'stocked colors without photos are shown and count; subscriptions do not');
     }
 
+    // The full recommendation form is localized in the initial response,
+    // even if the script fails to load or the crawler does not execute it.
+    for (const [url, locale] of [['/ru', 'ru'], ['/en', 'en'], ['/ru/yandex-station-lite-2', 'ru'], ['/en/yandex-station-lite-2', 'en']]) {
+      const { text } = await request(url);
+      const finder = text.match(/<section class="smart-finder"[\s\S]*?<\/section>/)?.[0];
+      assert.ok(finder, 'recommendation form is present');
+      const expected = locale === 'en'
+        ? ['Find your fit', 'Find your Alice speaker in 30 seconds', 'Three quick questions.', 'What for?', 'Everyday use', 'For a child', 'Music', 'Smart home (Zigbee)', 'Outdoors and travel', 'A gift', 'Where will it be used?', 'Bedroom / kids room', 'Kitchen / home office', 'Living room', 'Outdoors', 'Budget', 'Any budget', 'Up to €120', 'Up to €170', 'Up to €220', 'Find my speaker', 'Compare models and stock']
+        : ['Поможем с выбором', 'Подберите Алису за 30 секунд', 'На каждый день', 'Подобрать колонку', 'Сравнить модели и наличие'];
+      for (const label of expected) assert.ok(finder.includes(label), `${url}: missing localized label ${label}`);
+      if (locale === 'en') assert.doesNotMatch(finder, /[А-Яа-яЁё]/, 'English form must not contain Russian copy');
+      assert.match(finder, /<option value="medium" selected[^>]*>/);
+      assert.match(finder, /<option value="any" selected[^>]*>/);
+    }
+
     write('products.json', [{ id: 'midi-gray', productType: 'Миди', color: 'Серый', sellPrice: 220, lots: [{ qty: 1 }] }]);
     for (const locale of ['ru', 'en']) {
       const { text } = await request(`/${locale}`);
@@ -104,6 +119,7 @@ async function main() {
     write('products.json', products);
     assert.match(empty.text, /id="catalog-purchase-strip" hidden/);
     assert.match(empty.text, /id="catalog-purchase-price"><\/span>/);
+    assert.doesNotMatch(empty.text, /Колонки с Алисой от/, 'empty catalog cannot advertise a starting price');
 
     for (const [locale, slug] of routes) {
       const { res, text } = await request(`/${locale}/${slug}`);
@@ -131,6 +147,7 @@ async function main() {
       assert.ok(text.includes(`<h2 id="model-title">${copy.name}</h2>`));
       assert.match(text, /id="catalog-purchase-strip" hidden/, 'offer strip is exclusive to the catalog home');
       assert.match(text, /id="catalog-purchase-price"><\/span>/);
+      assert.doesNotMatch(text, /Колонки с Алисой от|Smart speakers with Alice from/, 'product pages must not emit a dangling starting price');
 
       if (['light2', 'mini3', 'miniPro'].includes(model.id)) {
         const showroomEnd = text.indexOf('</section>', text.indexOf('<nav class="color-gallery"'));
@@ -222,6 +239,7 @@ async function main() {
         assert.strictEqual(res.status, 200);
         assert.ok(text.includes('rel="canonical" href="https://heysmart.lv/' + locale + '/yandex-station-lite-2"'));
         assert.match(text, locale === 'ru' ? /Сейчас нет в наличии/ : /Currently unavailable/);
+        assert.doesNotMatch(text, /Колонки с Алисой от|Smart speakers with Alice from/);
         const schema = JSON.parse(text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
         assert.strictEqual(schema['@type'], 'WebPage');
         assert.strictEqual(schema.offers, undefined);
